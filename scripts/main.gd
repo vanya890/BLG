@@ -112,6 +112,17 @@ var settings_panel: PanelContainer
 var inventory_strip: HBoxContainer
 var master_volume := 0.8
 var fullscreen_enabled := false
+var _hud_update_accumulator := 0.0
+var _xp_collect_accumulator := 0.0
+var _perf_sample_elapsed := 0.0
+var _perf_frame_count := 0
+var _perf_frame_time_sum := 0.0
+var _perf_min_fps := INF
+var _perf_avg_fps := 0.0
+var _perf_last_min_fps := 0.0
+var _perf_avg_frame_ms := 0.0
+var _perf_max_frame_ms := 0.0
+var _perf_last_max_frame_ms := 0.0
 
 # Automated test harness configuration (provided by test_runner.ps1).
 var test_enabled := false
@@ -156,6 +167,21 @@ func _ready() -> void:
 func _process(delta: float) -> void:
 	if level_up_active or game_over or shop_active or menu_active or pause_active or inventory_active:
 		return
+	_perf_sample_elapsed += delta
+	_perf_frame_count += 1
+	_perf_frame_time_sum += delta
+	_perf_min_fps = minf(_perf_min_fps, 1.0 / maxf(delta, 0.0001))
+	_perf_max_frame_ms = maxf(_perf_max_frame_ms, delta * 1000.0)
+	if _perf_sample_elapsed >= 5.0:
+		_perf_avg_fps = float(_perf_frame_count) / maxf(_perf_frame_time_sum, 0.0001)
+		_perf_last_min_fps = _perf_min_fps
+		_perf_avg_frame_ms = 1000.0 * _perf_frame_time_sum / maxf(float(_perf_frame_count), 1.0)
+		_perf_last_max_frame_ms = _perf_max_frame_ms
+		_perf_max_frame_ms = 0.0
+		_perf_sample_elapsed = 0.0
+		_perf_frame_count = 0
+		_perf_frame_time_sum = 0.0
+		_perf_min_fps = INF
 	elapsed += delta
 	if intermission > 0.0:
 		intermission = maxf(0.0, intermission - delta)
@@ -164,7 +190,7 @@ func _process(delta: float) -> void:
 		_collect_xp()
 		if intermission <= 0.0:
 			_start_wave()
-		_update_hud()
+		_update_hud(false)
 		_check_test_end()
 		return
 	wave_time += delta
@@ -199,7 +225,7 @@ func _process(delta: float) -> void:
 			bot_report_timer = 0.0
 			_write_bot_report(false)
 	_check_wave_complete()
-	_update_hud()
+	_update_hud(false)
 	_check_test_end()
 
 
@@ -600,7 +626,7 @@ func _on_enemy_died(world_position: Vector2, xp_value: int) -> void:
 	orbs.add_child(orb)
 	orb.global_position = world_position
 	orb.value = xp_value
-	orb.setup(player)
+	orb.setup(player, xp_magnet)
 	_mark_test_start("first_kill")
 	_check_test_end("first_kill")
 
@@ -627,9 +653,12 @@ func _update_contact_damage(delta: float) -> void:
 
 
 func _collect_xp() -> void:
+	_xp_collect_accumulator += get_process_delta_time()
+	if _xp_collect_accumulator < 0.05:
+		return
+	_xp_collect_accumulator = 0.0
 	for orb in orbs.get_children():
-		if orb.global_position.distance_squared_to(player.global_position) <= xp_magnet * xp_magnet:
-			orb.global_position = orb.global_position.move_toward(player.global_position, 420.0 * get_process_delta_time())
+		orb.magnet_radius = xp_magnet
 		if orb.global_position.distance_squared_to(player.global_position) <= 625.0:
 			xp += orb.value
 			orb.queue_free()
@@ -1218,9 +1247,14 @@ func _show_game_over() -> void:
 	stack.add_child(restart)
 
 
-func _update_hud() -> void:
+func _update_hud(force: bool = true) -> void:
 	if not is_instance_valid(timer_label):
 		return
+	if not force:
+		_hud_update_accumulator += get_process_delta_time()
+		if _hud_update_accumulator < 0.1:
+			return
+	_hud_update_accumulator = 0.0
 	var seconds := int(elapsed)
 	var run_clock := "%02d:%02d" % [int(float(seconds) / 60.0), seconds % 60]
 	if intermission > 0.0:
@@ -1358,6 +1392,14 @@ func _write_bot_report(final_report: bool) -> void:
 		"max_hp": max_hp,
 		"damage_taken": snappedf(bot_damage_taken, 0.1),
 		"enemies_alive": enemies.get_child_count(),
+		"projectiles_alive": projectiles.get_child_count(),
+		"xp_orbs_alive": orbs.get_child_count(),
+		"performance": {
+			"avg_fps_5s": snappedf(_perf_avg_fps, 0.1),
+			"min_fps_5s": snappedf(_perf_last_min_fps, 0.1),
+			"avg_frame_ms_5s": snappedf(_perf_avg_frame_ms, 0.1),
+			"max_frame_ms_5s": snappedf(_perf_last_max_frame_ms, 0.1)
+		},
 		"damage": damage,
 		"attack_interval": attack_interval,
 		"armor": armor,

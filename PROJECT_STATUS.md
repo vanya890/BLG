@@ -128,3 +128,15 @@
 - Public links:
   - Landing page: https://vanya890.github.io/BLG/
   - Direct game: https://vanya890.github.io/BLG/game/
+
+
+## Web performance pass (2026-12-02)
+- Reduced static arena geometry from 56×56 (3,136 tiles) to 28×28 (784 tiles), preserving the same world extent. Decorative plates, scrap and bolts are less frequent; circular markings use fewer segments.
+- Player redraws are capped at 15 Hz; enemy redraws at 12.5 Hz. Movement and physics remain on the normal physics tick. Damage flashes still request an immediate redraw.
+- Projectiles no longer request redraw every physics frame because their visual geometry is static; transform updates move the cached drawing.
+- XP orbs own their magnet movement, use squared-distance checks, and refresh bob animation at 12.5 Hz. Removed duplicate movement from the main controller and throttled central pickup checks to 20 Hz. Existing orbs still receive live magnet-radius upgrades.
+- HUD text/progress updates from the main loop are capped at 10 Hz; event-driven UI refreshes remain immediate.
+- Explicitly disabled 2D MSAA and screen-space AA for the Compatibility renderer.
+- Added 5-second frame-time telemetry to bot reports: average/minimum FPS, average/maximum frame time, and live entity counts. Headless FPS figures are simulation timing only and must not be interpreted as browser-render FPS.
+- Validation: Godot 4.7.2 editor scan PASS; startup PASS; deterministic first-wave-to-shop bot scenario PASS; 180-second bot-survival scenario PASS (wave 6, 89 kills, 1 boss defeated, 92 HP, no runtime errors).
+- Web/browser performance still needs measurement on actual target devices after the updated Pages deployment; headless tests do not measure GPU rendering or browser compositor performance.

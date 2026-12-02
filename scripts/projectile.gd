@@ -29,7 +29,6 @@ func _physics_process(delta: float) -> void:
 	life -= delta
 	if life <= 0.0:
 		queue_free()
-	queue_redraw()
 
 func _on_body_entered(body: Node2D) -> void:
 	if body.has_method("take_damage"):

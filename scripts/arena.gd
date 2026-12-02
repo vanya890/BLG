@@ -1,7 +1,7 @@
 extends Node2D
 
-const TILE_SIZE := 128.0
-const HALF_TILES := 28
+const TILE_SIZE := 256.0
+const HALF_TILES := 14
 
 func _ready() -> void:
 	z_index = -100
@@ -28,20 +28,20 @@ func _draw() -> void:
 			draw_colored_polygon(tile, tile_color)
 			draw_polyline(PackedVector2Array([tile[0], tile[1], tile[2], tile[3], tile[0]]), Color("#526267"), 1.2)
 			# Small inset floor plates keep the surface readable without visual noise.
-			if rng.randf() < 0.24:
-				var plate_pos := p + Vector2(rng.randf_range(20.0, 76.0), rng.randf_range(20.0, 76.0))
+			if rng.randf() < 0.16:
+				var plate_pos := p + Vector2(rng.randf_range(20.0, 220.0), rng.randf_range(20.0, 220.0))
 				draw_rect(Rect2(plate_pos, Vector2(rng.randf_range(18.0, 36.0), 4.0)), Color("#718078", 0.32))
 			# A few chunky pieces of arena junk create a lived-in scrapyard mood.
-			if rng.randf() < 0.035:
-				_draw_scrap(p + Vector2(rng.randf_range(22.0, 100.0), rng.randf_range(22.0, 100.0)), rng.randf_range(0.65, 1.25), rng.randi_range(0, 2))
-			if rng.randf() < 0.045:
-				var bolt := p + Vector2(rng.randf_range(12.0, 116.0), rng.randf_range(12.0, 116.0))
+			if rng.randf() < 0.018:
+				_draw_scrap(p + Vector2(rng.randf_range(22.0, 230.0), rng.randf_range(22.0, 230.0)), rng.randf_range(0.65, 1.25), rng.randi_range(0, 2))
+			if rng.randf() < 0.02:
+				var bolt := p + Vector2(rng.randf_range(12.0, 244.0), rng.randf_range(12.0, 244.0))
 				draw_circle(bolt, 2.2, Color("#a6a18a", 0.55))
 	# The old arena markings are now worn paint, not a bright neon grid.
-	draw_arc(Vector2.ZERO, 520.0, 0.0, TAU, 128, Color("#d3ad69", 0.18), 4.0)
-	draw_arc(Vector2.ZERO, 536.0, 0.0, TAU, 128, Color("#d3ad69", 0.08), 2.0)
-	for i in range(24):
-		var angle := TAU * float(i) / 24.0
+	draw_arc(Vector2.ZERO, 520.0, 0.0, TAU, 64, Color("#d3ad69", 0.18), 4.0)
+	draw_arc(Vector2.ZERO, 536.0, 0.0, TAU, 64, Color("#d3ad69", 0.08), 2.0)
+	for i in range(12):
+		var angle := TAU * float(i) / 12.0
 		var mark := Vector2.RIGHT.rotated(angle) * 528.0
 		draw_line(mark - Vector2.RIGHT.rotated(angle) * 5.0, mark + Vector2.RIGHT.rotated(angle) * 5.0, Color("#e7c37e", 0.24), 2.0)
 

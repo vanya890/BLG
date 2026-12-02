@@ -3,6 +3,7 @@ extends CharacterBody2D
 @export var move_speed: float = 260.0
 
 var _pulse_time: float = 0.0
+var _redraw_timer := 0.0
 var bot_enabled := false
 var bot_direction := Vector2.ZERO
 var equipment: Dictionary = {}
@@ -21,6 +22,7 @@ func _ready() -> void:
 
 func _physics_process(delta: float) -> void:
 	_pulse_time += delta
+	_redraw_timer -= delta
 	var direction := bot_direction if bot_enabled else Vector2.ZERO
 	if not bot_enabled and (Input.is_key_pressed(KEY_A) or Input.is_key_pressed(KEY_LEFT)):
 		direction.x -= 1.0
@@ -32,7 +34,9 @@ func _physics_process(delta: float) -> void:
 		direction.y += 1.0
 	velocity = direction.normalized() * move_speed
 	move_and_slide()
-	queue_redraw()
+	if _redraw_timer <= 0.0:
+		queue_redraw()
+		_redraw_timer = 1.0 / 15.0
 
 func _draw() -> void:
 	var bob := sin(_pulse_time * 4.0) * 1.2
