@@ -250,5 +250,5 @@
 - Плотность врагов увеличена примерно в 2,2 раза, spawn cadence ускорен; рои усиливают плотность, быстрые враги получили телеграфируемый рывок.
 - HUD и магазин уплотнены; предусмотрены компактные ветки для portrait, короткого landscape и desktop viewport. В магазине показан независимый прогресс XP, обычный level-up остаётся бесплатным выбором, а покупки статов идут за материалы.
 - Headless editor scan PASS; combat tests 45/45, shop/inventory/responsive/XP progression tests 63/63, Design Studio tests PASS. Локальный Web export заблокирован отсутствующими export templates; CI workflow устанавливает их самостоятельно. 180-секундный bot smoke seed 42081: wave 6, 278 kills, 1 boss defeated, level 8, HP 160.
-- Ручная GUI-проверка в реальном браузере остаётся незавершённой; игровая сборка опубликована через GitHub Actions run 46891021492, обновление landing page отправлено отдельным коммитом f3e4ccb (workflow 46891300763).
+- Ручная GUI-проверка в реальном браузере остаётся незавершённой; игровая сборка опубликована через GitHub Actions run 46891021492, landing page обновлён отдельным коммитом f3e4ccb; GitHub Actions run 46891300763 успешно завершил Web export и Pages deploy. Последняя фиксация статуса — 361145c.
 - Подробный отчёт: `reports/UI_EQUIPMENT_COMBAT_PASS_2026-12-02.md`.
