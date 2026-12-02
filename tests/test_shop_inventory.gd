@@ -1,0 +1,187 @@
+extends SceneTree
+
+const MainScript = preload("res://scripts/main.gd")
+const EnemyScript = preload("res://scripts/enemy.gd")
+
+var failures: Array[String] = []
+var checks := 0
+
+
+func _initialize() -> void:
+	call_deferred("_run")
+
+
+func _check(condition: bool, label: String) -> void:
+	checks += 1
+	if not condition:
+		failures.append(label)
+		push_error("TEST FAILED: " + label)
+
+
+func _run() -> void:
+	var game := MainScript.new()
+	root.add_child(game)
+	await process_frame
+	_check(game.menu_active, "main menu initialized")
+	_check(game.player.weapon_nodes.size() == 4, "four initial weapons exist")
+	var passive_catalog := game._build_shop_pool("artifact_passive")
+	var active_catalog := game._build_shop_pool("artifact_active")
+	var unique_catalog := game._build_shop_pool("artifact_unique")
+	var passive_only := true
+	for item in passive_catalog:
+		passive_only = passive_only and str(game._get_item_definition(str(item.id)).get("artifact_type", "passive")) == "passive"
+	var active_only := true
+	for item in active_catalog:
+		active_only = active_only and str(game._get_item_definition(str(item.id)).get("artifact_type", "")) == "active"
+	var unique_only := true
+	for item in unique_catalog:
+		unique_only = unique_only and str(game._get_item_definition(str(item.id)).get("artifact_type", "")) == "unique"
+	_check(not passive_catalog.is_empty() and passive_only, "passive shop pool contains only passive artifacts")
+	_check(active_catalog.size() == 2 and active_only, "active shop pool contains only active artifacts")
+	_check(unique_catalog.size() == 1 and unique_only, "unique shop pool contains only the unique artifact")
+
+	# Two active items must have independent selection and cooldown state.
+	game.inventory["field_repair"] = 1
+	game.inventory["pulse_bomb"] = 1
+	game._sync_active_artifact_selection()
+	_check(game.selected_active_artifact_id == "field_repair", "first owned active artifact is selected")
+	game.player_hp = game.max_hp - 30.0
+	game._activate_artifact()
+	_check(is_equal_approx(game.player_hp, game.max_hp - 8.0), "repair artifact heals the player")
+	_check(is_equal_approx(float(game.active_artifact_cooldowns.get("field_repair", 0.0)), 30.0), "repair cooldown is stored separately")
+	_check(int(game.active_artifact_activations.get("field_repair", 0)) == 1, "repair activation counter increments")
+
+	game._cycle_active_artifact()
+	_check(game.selected_active_artifact_id == "pulse_bomb", "E cycles to the next active artifact")
+	var target = EnemyScript.new()
+	game.enemies.add_child(target)
+	target.setup(game.player, 100.0, 0.0, "grunt", 1)
+	target.global_position = game.player.global_position + Vector2(12.0, 0.0)
+	game._activate_artifact()
+	_check(target.health < 100.0, "pulse bomb damages an enemy in range")
+	_check(is_equal_approx(float(game.active_artifact_cooldowns.get("pulse_bomb", 0.0)), 38.0), "pulse cooldown is independent from repair cooldown")
+	_check(float(game.active_artifact_cooldowns.get("field_repair", 0.0)) > 0.0, "repair cooldown remains active after pulse")
+
+	# Inventory must scroll and active cards must select the correct item.
+	game._toggle_inventory()
+	_check(game.inventory_active, "inventory opens")
+	_check(game.inventory_panel.find_child("InventoryScroll", true, false) != null, "inventory contains a scroll container")
+	var repair_button: Button
+	for button in game.inventory_active_buttons:
+		if str(button.get_meta("inventory_item_id", "")) == "field_repair":
+			repair_button = button
+			break
+	_check(is_instance_valid(repair_button), "active artifact has a selection button")
+	if is_instance_valid(repair_button):
+		repair_button.pressed.emit()
+	_check(game.selected_active_artifact_id == "field_repair", "inventory button selects its own active artifact")
+	var materials_before_sale := game.materials
+	game._remove_inventory_item("field_repair", true)
+	_check(not game.inventory.has("field_repair"), "sold active artifact is removed from inventory")
+	_check(not game.active_artifact_cooldowns.has("field_repair"), "sold active artifact cooldown is removed")
+	_check(game.selected_active_artifact_id == "pulse_bomb", "another owned active artifact becomes selected")
+	_check(game.materials > materials_before_sale, "selling active artifact grants materials")
+	_check(game.inventory_active, "inventory remains open after item management")
+	game._close_inventory()
+
+	# Selling a weapon removes its live node, and the shop can restore it.
+	var materials_before_weapon_sale := game.materials
+	game._remove_inventory_item("weapon_sidearm", true)
+	_check(not game.inventory.has("weapon_sidearm"), "sold weapon is removed from inventory")
+	_check(game.materials == materials_before_weapon_sale + 6, "selling weapon grants six materials")
+	var sidearm_count := 0
+	for weapon in game.player.weapon_nodes:
+		if is_instance_valid(weapon) and str(weapon.weapon_id) == "sidearm":
+			sidearm_count += 1
+	_check(sidearm_count == 0, "sold weapon is removed from the live arsenal")
+
+	game.materials = 100
+	game._open_shop(0)
+	_check(game.shop_tab_buttons.size() == 5, "shop exposes three category tabs")
+	_check(game.shop_offer_groups.has("weapon") and game.shop_offer_groups.has("upgrade") and game.shop_offer_groups.has("artifact_passive") and game.shop_offer_groups.has("artifact_active") and game.shop_offer_groups.has("artifact_unique"), "shop builds weapon, upgrade and artifact pools")
+
+	game.shop_offer_groups["weapon"] = [{
+		"id":"weapon_sidearm", "title":"Пистолет", "description":"Тестовая покупка",
+		"rarity":"Обычное", "cost":1, "bought":false, "category":"weapon"
+	}]
+	game._select_shop_category("weapon")
+	_check(game.shop_offers.size() == 1 and str(game.shop_offers[0].id) == "weapon_sidearm", "weapon tab shows weapon stock")
+	game._buy_shop_item(0)
+	sidearm_count = 0
+	for weapon in game.player.weapon_nodes:
+		if is_instance_valid(weapon) and str(weapon.weapon_id) == "sidearm":
+			sidearm_count += 1
+	_check(sidearm_count == 1, "repurchased weapon returns to the live arsenal")
+	_check(bool(game.shop_offers[0].bought), "purchased shop card is marked as bought")
+
+	game.shop_offer_groups["upgrade"] = [{
+		"id":"damage", "title":"Урон", "description":"Тестовое улучшение",
+		"rarity":"Обычное", "cost":1, "bought":false, "category":"upgrade"
+	}]
+	game._select_shop_category("upgrade")
+	var damage_before := game.damage
+	game._buy_shop_item(0)
+	_check(game.damage > damage_before, "base upgrade is applied from upgrade category")
+
+	game.shop_offer_groups["artifact_active"] = [{
+		"id":"pulse_bomb", "title":"Импульсная бомба", "description":"Активный предмет",
+		"rarity":"Эпическое", "cost":1, "bought":false, "category":"artifact_active"
+	}]
+	game._select_shop_category("artifact_active")
+	game._buy_shop_item(0)
+	_check(int(game.inventory.get("pulse_bomb", 0)) == 2, "active artifact can be acquired from its own shop category")
+
+	game.shop_offer_groups["artifact_passive"] = [{
+		"id":"blood_thread", "title":"Нить кровопийцы", "description":"Пассивный предмет",
+		"rarity":"Обычное", "cost":1, "bought":false, "category":"artifact_passive"
+	}]
+	game._select_shop_category("artifact_passive")
+	game._buy_shop_item(0)
+	_check(int(game.inventory.get("blood_thread", 0)) == 1, "passive artifact can be acquired from its own shop category")
+
+	game.shop_offer_groups["artifact_unique"] = [{
+		"id":"last_contract", "title":"Контракт последнего шанса", "description":"Уникальный предмет",
+		"rarity":"Легендарное", "cost":1, "bought":false, "category":"artifact"
+	}]
+	game._select_shop_category("artifact_unique")
+	game._buy_shop_item(0)
+	_check(int(game.inventory.get("last_contract", 0)) == 1, "unique artifact is acquired from artifact category")
+	_check(game.max_hp < 100.0, "unique artifact applies its health trade-off")
+	_check(game.shop_category == "artifact_unique", "shop category state remains synchronized")
+
+	# Adaptive difficulty must react to a single completed wave, including a weak one.
+	game.wave_start_kills = 100
+	game.kills = 117
+	game.wave_kill_target = 17
+	game.wave_damage_taken = 0.0
+	game.player_hp = game.max_hp
+	game.wave_time = 10.0
+	game.wave_duration = 35.0
+	game.adaptive_difficulty = 1.0
+	game.difficulty_trend = 0.0
+	game._update_adaptive_difficulty()
+	var strong_target := game.adaptive_target
+	var strong_difficulty := game.adaptive_difficulty
+	_check(strong_target > 1.4 and strong_difficulty > 1.0, "strong wave raises adaptive threat")
+	game.kills = 117
+	game.player_hp = 1.0
+	game.wave_damage_taken = 200.0
+	game.wave_time = game.wave_duration
+	game.difficulty_trend = 0.0
+	game._update_adaptive_difficulty()
+	_check(game.adaptive_target < strong_target and game.adaptive_difficulty < strong_difficulty, "weak wave lowers adaptive threat")
+
+	# Do not call _close_shop(): it starts a real wave and writes the player's save.
+	game.shop_active = false
+	if is_instance_valid(game.shop_panel):
+		game.shop_panel.queue_free()
+	game.get_tree().paused = false
+	game.queue_free()
+	await process_frame
+
+	if failures.is_empty():
+		print("SHOP_INVENTORY_TESTS_PASSED checks=", checks)
+		quit(0)
+	else:
+		push_error("SHOP_INVENTORY_TESTS_FAILED checks=%d failures=%d: %s" % [checks, failures.size(), ", ".join(failures)])
+		quit(1)

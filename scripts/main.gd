@@ -100,14 +100,23 @@ var bot_last_hp := 100.0
 var bot_seed := 0
 var materials := 0
 var adaptive_difficulty := 1.0
+var adaptive_target := 1.0
 var difficulty_trend := 0.0
 var previous_wave_hp := 100.0
+var wave_start_kills := 0
+var wave_damage_taken := 0.0
 var active_artifact_cooldown := 0.0
+var active_artifact_cooldowns: Dictionary = {}
+var selected_active_artifact_id := ""
+var active_artifact_activations: Dictionary = {}
 var shop_active := false
 var shop_panel: PanelContainer
 var shop_summary_label: Label
 var shop_reroll_button: Button
 var shop_offers: Array[Dictionary] = []
+var shop_offer_groups: Dictionary = {}
+var shop_category := "artifact"
+var shop_tab_buttons: Dictionary = {}
 var shop_reroll_count := 0
 var shop_reroll_cost := 3
 var menu_active := false
@@ -116,6 +125,7 @@ var main_menu_panel: PanelContainer
 var pause_panel: PanelContainer
 var inventory_active := false
 var inventory_panel: PanelContainer
+var inventory_active_buttons: Array[Button] = []
 var inventory: Dictionary = {}
 var item_event_counts: Dictionary = {}
 var item_cooldowns: Dictionary = {}
@@ -129,6 +139,7 @@ var periodic_item_clock := 0.0
 var player_base_move_speed := 260.0
 var settings_panel: PanelContainer
 var inventory_strip: HBoxContainer
+var controls_label: Label
 var master_volume := 0.8
 var fullscreen_enabled := false
 var _hud_last_timer_text := ""
@@ -217,8 +228,9 @@ func _process(delta: float) -> void:
 		_perf_frame_time_sum = 0.0
 		_perf_min_fps = INF
 	elapsed += delta
-	if active_artifact_cooldown > 0.0:
-		active_artifact_cooldown = maxf(0.0, active_artifact_cooldown - delta)
+	for artifact_id in active_artifact_cooldowns.keys():
+		active_artifact_cooldowns[artifact_id] = maxf(0.0, float(active_artifact_cooldowns[artifact_id]) - delta)
+	_sync_active_artifact_selection()
 	if intermission > 0.0:
 		intermission = maxf(0.0, intermission - delta)
 		if bot_enabled:
@@ -250,7 +262,9 @@ func _process(delta: float) -> void:
 	_update_arsenal(delta)
 	_update_world_events(delta)
 	_update_contact_damage(delta)
-	bot_damage_taken += maxf(0.0, bot_last_hp - player_hp)
+	var frame_damage := maxf(0.0, bot_last_hp - player_hp)
+	bot_damage_taken += frame_damage
+	wave_damage_taken += frame_damage
 	bot_last_hp = player_hp
 	_collect_xp()
 	if bot_enabled:
@@ -358,12 +372,11 @@ func _create_hud() -> void:
 	wave_banner.add_theme_font_size_override("font_size", 30)
 	wave_banner.add_theme_color_override("font_color", Color("#f2c56f"))
 	ui_root.add_child(wave_banner)
-	var controls := Label.new()
-	controls.text = "WASD / стрелки — движение  •  Q — активный артефакт (%d с)  •  F6 — автопилот" % int(ceil(active_artifact_cooldown))
-	controls.position = Vector2(26, 270)
-	controls.add_theme_font_size_override("font_size", 11)
-	controls.add_theme_color_override("font_color", Color("#a7ada2"))
-	ui_root.add_child(controls)
+	controls_label = Label.new()
+	controls_label.position = Vector2(26, 270)
+	controls_label.add_theme_font_size_override("font_size", 11)
+	controls_label.add_theme_color_override("font_color", Color("#a7ada2"))
+	ui_root.add_child(controls_label)
 	var inventory_hint := Label.new()
 	inventory_hint.text = "I  СНАРЯЖЕНИЕ"
 	inventory_hint.position = Vector2(24, 610)
@@ -450,15 +463,16 @@ func _toggle_inventory() -> void:
 		_close_inventory()
 		return
 	inventory_active = true
+	inventory_active_buttons.clear()
 	get_tree().paused = true
 	inventory_panel = PanelContainer.new()
 	inventory_panel.process_mode = Node.PROCESS_MODE_ALWAYS
-	inventory_panel.position = get_viewport_rect().size * 0.5 - Vector2(330, 235)
-	inventory_panel.custom_minimum_size = Vector2(660, 470)
+	inventory_panel.position = get_viewport_rect().size * 0.5 - Vector2(330, 250)
+	inventory_panel.custom_minimum_size = Vector2(660, 500)
 	inventory_panel.add_theme_stylebox_override("panel", _panel_style(Color("#303b3a"), Color("#d6ad68")))
 	ui_root.add_child(inventory_panel)
 	var stack := VBoxContainer.new()
-	stack.add_theme_constant_override("separation", 10)
+	stack.add_theme_constant_override("separation", 8)
 	inventory_panel.add_child(stack)
 	var heading := Label.new()
 	heading.text = "РЮКЗАК МЕХАНИКА  •  %d ПРЕДМЕТОВ" % inventory.size()
@@ -466,11 +480,16 @@ func _toggle_inventory() -> void:
 	heading.add_theme_font_size_override("font_size", 21)
 	heading.add_theme_color_override("font_color", Color("#f1c979"))
 	stack.add_child(heading)
+	var scroll := ScrollContainer.new()
+	scroll.name = "InventoryScroll"
+	scroll.custom_minimum_size = Vector2(0, 360)
+	scroll.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	stack.add_child(scroll)
 	var grid := GridContainer.new()
-	grid.columns = 5
-	grid.add_theme_constant_override("h_separation", 12)
-	grid.add_theme_constant_override("v_separation", 12)
-	stack.add_child(grid)
+	grid.columns = 4
+	grid.add_theme_constant_override("h_separation", 10)
+	grid.add_theme_constant_override("v_separation", 10)
+	scroll.add_child(grid)
 	var keys: Array[String] = []
 	for item_id in inventory.keys():
 		if int(inventory[item_id]) > 0:
@@ -479,34 +498,43 @@ func _toggle_inventory() -> void:
 	for item_id in keys:
 		var definition := _get_any_item_definition(item_id)
 		var tile := VBoxContainer.new()
-		tile.custom_minimum_size = Vector2(112, 116)
+		tile.custom_minimum_size = Vector2(128, 150)
 		tile.add_theme_constant_override("separation", 3)
 		var icon := ItemIconScript.new()
 		icon.item_id = item_id
 		icon.stack_count = int(inventory[item_id])
-		icon.icon_size = 48.0
+		icon.icon_size = 44.0
 		tile.add_child(icon)
 		var name_label := Label.new()
-		var category_label := "ОРУЖИЕ" if str(definition.get("category", "")) == "weapon" else ("АКТИВНЫЙ" if str(definition.get("category", "passive")) == "active" else ("УНИКАЛЬНЫЙ" if str(definition.get("category", "")) == "unique" else ("УЛУЧШЕНИЕ" if str(definition.get("category", "")) == "upgrade" else "ПАССИВНЫЙ")))
+		var category := str(definition.get("category", "passive"))
+		var category_label := "ОРУЖИЕ" if category == "weapon" else ("АКТИВНЫЙ" if category == "active" else ("УНИКАЛЬНЫЙ" if category == "unique" else ("УЛУЧШЕНИЕ" if category == "upgrade" else "ПАССИВНЫЙ")))
 		name_label.text = "[%s] %s" % [category_label, str(definition.get("title", item_id))]
 		name_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 		name_label.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 		name_label.add_theme_font_size_override("font_size", 9)
 		tile.add_child(name_label)
+		if category == "active":
+			var active_button := Button.new()
+			active_button.custom_minimum_size = Vector2(116, 22)
+			active_button.add_theme_font_size_override("font_size", 8)
+			active_button.set_meta("inventory_item_id", item_id)
+			active_button.pressed.connect(_select_active_artifact.bind(item_id))
+			inventory_active_buttons.append(active_button)
+			tile.add_child(active_button)
 		var actions := HBoxContainer.new()
 		actions.add_theme_constant_override("separation", 3)
 		var can_manage_item := item_id.begins_with("weapon_") or not _get_item_definition(item_id).is_empty()
 		var sell_button := Button.new()
 		sell_button.text = "Продать"
 		sell_button.disabled = not can_manage_item
-		sell_button.custom_minimum_size = Vector2(52, 24)
+		sell_button.custom_minimum_size = Vector2(58, 24)
 		sell_button.add_theme_font_size_override("font_size", 8)
 		sell_button.pressed.connect(_remove_inventory_item.bind(item_id, true))
 		actions.add_child(sell_button)
 		var drop_button := Button.new()
 		drop_button.text = "Выбросить"
 		drop_button.disabled = not can_manage_item
-		drop_button.custom_minimum_size = Vector2(55, 24)
+		drop_button.custom_minimum_size = Vector2(58, 24)
 		drop_button.add_theme_font_size_override("font_size", 8)
 		drop_button.pressed.connect(_remove_inventory_item.bind(item_id, false))
 		actions.add_child(drop_button)
@@ -517,16 +545,17 @@ func _toggle_inventory() -> void:
 		empty.text = "Пока пусто. Даже карманы целы."
 		empty.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 		stack.add_child(empty)
+	_refresh_inventory_active_buttons()
 	var close_button := Button.new()
 	close_button.text = "ЗАКРЫТЬ  [I]"
 	close_button.custom_minimum_size = Vector2(0, 40)
 	close_button.pressed.connect(_close_inventory)
 	stack.add_child(close_button)
 
-
 func _close_inventory() -> void:
 	if is_instance_valid(inventory_panel):
 		inventory_panel.queue_free()
+	inventory_active_buttons.clear()
 	inventory_active = false
 	get_tree().paused = false
 
@@ -550,6 +579,9 @@ func _start_wave() -> void:
 	item_kills_this_wave = 0
 	item_low_health_used = false
 	wave_time = 0.0
+	wave_start_kills = kills
+	wave_damage_taken = 0.0
+	bot_last_hp = player_hp
 	spawn_timer = 0.65
 	boss_spawned_this_wave = false
 	wave_enemies_spawned = 0
@@ -777,15 +809,19 @@ func _on_world_event_resolved(kind: String, _position: Vector2) -> void:
 
 
 func _update_adaptive_difficulty() -> void:
-	var health_ratio := player_hp / maxf(max_hp, 1.0)
-	var survival_signal := (health_ratio - 0.55) * 0.9
-	var kill_signal := clampf((float(kills) / maxf(float(wave), 1.0) - 18.0) / 90.0, -0.25, 0.35)
-	var target := clampf(1.0 + survival_signal + kill_signal, 0.78, 1.65)
-	# Smooth response prevents one lucky wave from causing a sudden difficulty spike.
-	difficulty_trend = lerpf(difficulty_trend, target - adaptive_difficulty, 0.35)
+	var health_ratio := clampf(player_hp / maxf(max_hp, 1.0), 0.0, 1.0)
+	var cleared_kills := maxi(0, kills - wave_start_kills)
+	var clear_ratio := clampf(float(cleared_kills) / maxf(float(wave_kill_target), 1.0), 0.0, 1.0)
+	var health_score := clampf((health_ratio - 0.25) / 0.75, 0.0, 1.0)
+	var damage_limit := maxf(20.0, max_hp * 0.55)
+	var damage_score := 1.0 - clampf(wave_damage_taken / damage_limit, 0.0, 1.0)
+	var performance_score := health_score * 0.45 + clear_ratio * 0.35 + damage_score * 0.20
+	var fast_clear_bonus := 0.08 if wave_time < wave_duration * 0.55 and clear_ratio >= 0.95 else 0.0
+	adaptive_target = clampf(0.90 + (performance_score - 0.45) * 1.15 + fast_clear_bonus, 0.78, 1.65)
+	# A damped controller reacts to the completed round, not lifetime kill totals.
+	difficulty_trend = lerpf(difficulty_trend, adaptive_target - adaptive_difficulty, 0.35)
 	adaptive_difficulty = clampf(adaptive_difficulty + difficulty_trend * 0.35, 0.78, 1.65)
 	previous_wave_hp = player_hp
-
 
 func _check_wave_complete() -> void:
 	var all_enemies_defeated := wave_enemies_spawned >= wave_kill_target and enemies.get_child_count() == 0
@@ -795,46 +831,41 @@ func _check_wave_complete() -> void:
 
 
 func _finish_wave() -> void:
-	if intermission > 0.0:
+	if shop_active or game_over:
 		return
-	# The timer is authoritative: survivors do not leak into the next wave.
+	# Take the performance sample before advancing the wave counter or clearing its target.
+	_update_adaptive_difficulty()
 	for enemy in enemies.get_children():
 		enemy.queue_free()
 	for projectile in projectiles.get_children():
 		projectile.queue_free()
-	intermission = 0.0
-	wave += 1
-	wave_enemies_spawned = 0
-	wave_kill_target = 0
 	player.bot_direction = Vector2.ZERO
-	wave_banner.text = "ВОЛНА ЗАВЕРШЕНА  •  ПЕРЕДЫШКА 7 СЕК."
+	wave_banner.text = "ВОЛНА ЗАВЕРШЕНА  •  ПЕРЕДЫШКА"
 	wave_banner.visible = true
 	banner_timer = 3.0
-	_update_adaptive_difficulty()
 	player_hp = minf(max_hp, player_hp + 12.0)
 	var harvest_bonus := maxi(0, int(ceil((wave_duration - wave_time) * 0.12 * harvest_multiplier)))
 	materials += harvest_bonus
+	wave += 1
+	wave_enemies_spawned = 0
+	wave_kill_target = 0
+	intermission = 0.0
 	if _check_test_end("wave"):
 		return
 	_open_shop(harvest_bonus)
-
 
 func _open_shop(harvest_bonus: int) -> void:
 	shop_active = true
 	shop_reroll_count = 0
 	shop_reroll_cost = 3
+	shop_category = "artifact_passive"
+	shop_offer_groups.clear()
+	shop_tab_buttons.clear()
+	for category in ["weapon", "upgrade", "artifact_passive", "artifact_active", "artifact_unique"]:
+		shop_offer_groups[category] = _generate_shop_offers(category)
 	shop_offers.clear()
-	var pool := _build_shop_pool()
-	pool.shuffle()
-	for index in range(mini(4, pool.size())):
-		var offer: Dictionary = pool[index]
-		var rarity_cost := 0
-		match str(offer["rarity"]):
-			"Редкое": rarity_cost = 3
-			"Эпическое": rarity_cost = 6
-		offer["cost"] = 5 + wave + rarity_cost
-		offer["bought"] = false
-		shop_offers.append(offer)
+	for offer in shop_offer_groups.get(shop_category, []):
+		shop_offers.append(offer.duplicate(true))
 	get_tree().paused = true
 	shop_panel = PanelContainer.new()
 	shop_panel.position = get_viewport_rect().size * 0.5 - Vector2(280, 245)
@@ -842,10 +873,10 @@ func _open_shop(harvest_bonus: int) -> void:
 	shop_panel.add_theme_stylebox_override("panel", _panel_style(Color("#303b3a"), Color("#e6b85c")))
 	ui_root.add_child(shop_panel)
 	var stack := VBoxContainer.new()
-	stack.add_theme_constant_override("separation", 10)
+	stack.add_theme_constant_override("separation", 8)
 	shop_panel.add_child(stack)
 	var title := Label.new()
-	title.text = "ЛАВКА МЕХАНИКА  •  ПЕРЕД ВОЛНОЙ %d" % wave
+	title.text = "ЛАВКА МЕХАНИКА  •  ПОДГОТОВКА К ВОЛНЕ %d" % wave
 	title.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	title.add_theme_font_size_override("font_size", 21)
 	title.add_theme_color_override("font_color", Color("#f2c56f"))
@@ -855,6 +886,26 @@ func _open_shop(harvest_bonus: int) -> void:
 	shop_summary_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	shop_summary_label.add_theme_color_override("font_color", Color("#9ed9c9"))
 	stack.add_child(shop_summary_label)
+	var tabs := HBoxContainer.new()
+	tabs.add_theme_constant_override("separation", 4)
+	stack.add_child(tabs)
+	var tab_definitions := [
+		{"id":"weapon", "title":"ОРУЖИЕ"},
+		{"id":"upgrade", "title":"СТАТЫ"},
+		{"id":"artifact_passive", "title":"ПАССИВНЫЕ"},
+		{"id":"artifact_active", "title":"АКТИВНЫЕ"},
+		{"id":"artifact_unique", "title":"УНИКАЛЬНЫЕ"}
+	]
+	for tab_data in tab_definitions:
+		var category_id := str(tab_data.id)
+		var tab_button := Button.new()
+		tab_button.text = str(tab_data.title)
+		tab_button.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		tab_button.custom_minimum_size = Vector2(0, 34)
+		tab_button.add_theme_font_size_override("font_size", 9)
+		tab_button.pressed.connect(_select_shop_category.bind(category_id))
+		shop_tab_buttons[category_id] = tab_button
+		tabs.add_child(tab_button)
 	var offer_list := VBoxContainer.new()
 	offer_list.name = "OfferList"
 	offer_list.add_theme_constant_override("separation", 7)
@@ -876,12 +927,28 @@ func _open_shop(harvest_bonus: int) -> void:
 		get_tree().create_timer(0.55, true, false, true).timeout.connect(_bot_shop_turn)
 	_check_test_end("shop")
 
-
 func _refresh_shop_ui() -> void:
 	if not is_instance_valid(shop_panel):
 		return
+	var category_titles := {
+		"weapon":"ОРУЖИЕ",
+		"upgrade":"СТАТЫ",
+		"artifact_passive":"ПАССИВНЫЕ",
+		"artifact_active":"АКТИВНЫЕ",
+		"artifact_unique":"УНИКАЛЬНЫЕ"
+	}
 	var stack := shop_panel.get_child(0) as VBoxContainer
-	shop_summary_label.text = "МАТЕРИАЛЫ: %d   •   ПЕРЕБРОС: %d" % [materials, shop_reroll_cost]
+	shop_summary_label.text = "МАТЕРИАЛЫ: %d   •   ВКЛАДКА: %s" % [materials, str(category_titles.get(shop_category, shop_category))]
+	for category in shop_tab_buttons.keys():
+		var tab_button := shop_tab_buttons[category] as Button
+		if is_instance_valid(tab_button):
+			var category_offers: Array = shop_offer_groups.get(category, [])
+			var available_count := 0
+			for category_offer in category_offers:
+				if not bool(category_offer.get("bought", false)):
+					available_count += 1
+			tab_button.text = "%s · %d" % [str(category_titles.get(category, category)), available_count]
+			tab_button.disabled = str(category) == shop_category
 	var offer_list := stack.get_node("OfferList") as VBoxContainer
 	for child in offer_list.get_children():
 		child.queue_free()
@@ -896,6 +963,7 @@ func _refresh_shop_ui() -> void:
 		match str(offer["rarity"]):
 			"Редкое": rarity_color = Color("#82c7bb")
 			"Эпическое": rarity_color = Color("#b39bd4")
+			"Легендарное": rarity_color = Color("#ed9f77")
 		button.add_theme_stylebox_override("normal", _button_style(Color("#3a4847"), rarity_color))
 		button.add_theme_stylebox_override("hover", _button_style(Color("#4b5c55"), rarity_color.lightened(0.2)))
 		button.add_theme_stylebox_override("disabled", _button_style(Color("#303a39"), Color("#59625c")))
@@ -932,24 +1000,24 @@ func _refresh_shop_ui() -> void:
 		details.add_child(cost_label)
 		button.pressed.connect(_buy_shop_item.bind(index))
 		offer_list.add_child(button)
-	shop_reroll_button.text = "ОБНОВИТЬ ПРЕДЛОЖЕНИЯ  •  %d" % shop_reroll_cost
-	shop_reroll_button.disabled = materials < shop_reroll_cost
-
+	shop_reroll_button.text = "ОБНОВИТЬ ЭТУ КАТЕГОРИЮ  •  %d" % shop_reroll_cost
+	shop_reroll_button.disabled = materials < shop_reroll_cost or shop_offers.is_empty()
 
 func _buy_shop_item(index: int) -> void:
 	if index < 0 or index >= shop_offers.size():
 		return
 	var offer: Dictionary = shop_offers[index]
-	var cost := int(offer["cost"])
-	if bool(offer.get("bought", false)) or materials < cost:
+	var item_id := str(offer.get("id", ""))
+	var cost := int(offer.get("cost", 0))
+	if bool(offer.get("bought", false)) or materials < cost or not _can_purchase_shop_item(item_id):
 		return
 	materials -= cost
 	offer["bought"] = true
 	shop_offers[index] = offer
-	_apply_shop_upgrade(str(offer["id"]))
+	shop_offer_groups[shop_category] = shop_offers.duplicate(true)
+	_apply_shop_upgrade(item_id)
 	_refresh_shop_ui()
 	_update_hud()
-
 
 func _apply_shop_upgrade(upgrade_id: String) -> void:
 	if upgrade_id.begins_with("weapon_"):
@@ -965,6 +1033,7 @@ func _apply_shop_upgrade(upgrade_id: String) -> void:
 			return
 		inventory[upgrade_id] = owned + 1
 		bot_upgrade_history.append(upgrade_id)
+		_sync_active_artifact_selection()
 		_recalculate_artifact_bonuses()
 		_refresh_player_equipment()
 		return
@@ -992,48 +1061,44 @@ func _apply_shop_upgrade(upgrade_id: String) -> void:
 
 
 func _reroll_shop() -> void:
-	if materials < shop_reroll_cost:
+	if materials < shop_reroll_cost or shop_category.is_empty():
 		return
 	materials -= shop_reroll_cost
 	shop_reroll_count += 1
 	shop_reroll_cost += 2
-	var pool := _build_shop_pool()
-	pool.shuffle()
-	shop_offers.clear()
-	for index in range(mini(4, pool.size())):
-		var offer: Dictionary = pool[index]
-		var rarity_cost := 0
-		match str(offer["rarity"]):
-			"Редкое": rarity_cost = 3
-			"Эпическое": rarity_cost = 6
-		offer["cost"] = 5 + wave + rarity_cost + shop_reroll_count
-		offer["bought"] = false
-		shop_offers.append(offer)
+	shop_offers = _generate_shop_offers(shop_category)
+	shop_offer_groups[shop_category] = shop_offers.duplicate(true)
 	_refresh_shop_ui()
 	_update_hud()
-
 
 func _bot_shop_turn() -> void:
 	if not shop_active or not bot_enabled:
 		return
+	var previous_category := shop_category
 	var purchases := 0
-	while purchases < shop_offers.size():
+	while purchases < 9:
+		var best_category := ""
 		var best_index := -1
 		var best_score := -INF
-		for index in range(shop_offers.size()):
-			var offer: Dictionary = shop_offers[index]
-			if bool(offer.get("bought", false)) or materials < int(offer["cost"]):
-				continue
-			var score := _bot_upgrade_score(offer) - float(offer["cost"]) * 0.22
-			if score > best_score:
-				best_score = score
-				best_index = index
+		for category_value in shop_offer_groups.keys():
+			var category_id := str(category_value)
+			var offers: Array = shop_offer_groups[category_id]
+			for index in range(offers.size()):
+				var offer: Dictionary = offers[index]
+				if bool(offer.get("bought", false)) or materials < int(offer.get("cost", 0)):
+					continue
+				var score := _bot_upgrade_score(offer) - float(offer.get("cost", 0)) * 0.22
+				if score > best_score:
+					best_score = score
+					best_category = category_id
+					best_index = index
 		if best_index < 0:
 			break
+		_select_shop_category(best_category)
 		_buy_shop_item(best_index)
 		purchases += 1
+	_select_shop_category(previous_category)
 	_close_shop()
-
 
 func _close_shop() -> void:
 	if not shop_active:
@@ -1080,6 +1145,9 @@ func _unhandled_key_input(event: InputEvent) -> void:
 		if event.keycode == KEY_Q and not menu_active and not shop_active and not level_up_active and not game_over and not pause_active and not inventory_active:
 			_activate_artifact()
 			return
+		if event.keycode == KEY_E and not menu_active and not shop_active and not level_up_active and not game_over and not pause_active and not inventory_active:
+			_cycle_active_artifact()
+			return
 		if event.keycode == KEY_F6:
 			bot_enabled = not bot_enabled
 			player.bot_enabled = bot_enabled
@@ -1088,7 +1156,6 @@ func _unhandled_key_input(event: InputEvent) -> void:
 			_update_hud()
 			return
 	_update_hud()
-
 
 func _show_main_menu() -> void:
 	menu_active = true
@@ -1135,7 +1202,7 @@ func _show_main_menu() -> void:
 	map_select.item_selected.connect(_on_map_selected)
 	stack.add_child(map_select)
 	var controls := Label.new()
-	controls.text = "WASD / стрелки — движение\nВсе установленные оружия наводятся автоматически\nQ — активный артефакт  •  F6 — автопилот  •  ESC — пауза"
+	controls.text = "WASD / стрелки — движение\nВсе установленные оружия наводятся автоматически\nQ — применить активный артефакт  •  E — сменить предмет  •  F6 — автопилот  •  ESC — пауза"
 	controls.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	controls.add_theme_font_size_override("font_size", 12)
 	controls.add_theme_color_override("font_color", Color("#a7ada2"))
@@ -1445,10 +1512,16 @@ func _update_hud(_force: bool = true) -> void:
 	if xp_text != _hud_last_xp_text:
 		_hud_last_xp_text = xp_text
 		xp_label.text = xp_text
-	var weapon_text := "АРСЕНАЛ: 4 АВТООРУЖИЯ  •  УРОН %.1f  •  БОТ %s [F6]" % [damage, "ON" if bot_enabled else "OFF"]
+	var weapon_text := "АРСЕНАЛ: %d АВТООРУЖИЯ  •  УРОН %.1f  •  БОТ %s [F6]" % [player.weapon_nodes.size(), damage, "ON" if bot_enabled else "OFF"]
 	if weapon_text != _hud_last_weapon_text:
 		_hud_last_weapon_text = weapon_text
 		weapon_label.text = weapon_text
+	if is_instance_valid(controls_label):
+		var active_definition := _get_item_definition(selected_active_artifact_id)
+		var active_name := str(active_definition.get("title", "не выбран")) if not active_definition.is_empty() else "не выбран"
+		var active_cooldown := _get_selected_active_cooldown()
+		var active_state := "готов" if active_cooldown <= 0.0 else "%dс" % int(ceil(active_cooldown))
+		controls_label.text = "WASD / стрелки — движение  •  Q — применить  •  E — сменить активный артефакт (%s: %s)  •  I — инвентарь" % [active_name, active_state]
 
 
 
@@ -1607,6 +1680,12 @@ func _write_bot_report(final_report: bool) -> void:
 		"materials": materials,
 		"adaptive_difficulty": snappedf(adaptive_difficulty, 0.01),
 		"active_artifact_cooldown": snappedf(active_artifact_cooldown, 0.1),
+		"selected_active_artifact": selected_active_artifact_id,
+		"active_artifact_cooldowns": active_artifact_cooldowns.duplicate(true),
+		"active_artifact_activations": active_artifact_activations.duplicate(true),
+		"wave_kills": maxi(0, kills - wave_start_kills),
+		"wave_damage_taken": snappedf(wave_damage_taken, 0.1),
+		"adaptive_target": snappedf(adaptive_target, 0.01),
 		"weapon_loadout": player.weapon_nodes.map(func(weapon: Node2D) -> String: return str(weapon.weapon_id)),
 		"shop_active": shop_active,
 		"result": "defeat" if game_over else ("test_complete" if final_report and test_enabled else "running")
@@ -1632,6 +1711,111 @@ func _draw() -> void:
 
 # --- Artifact catalog integration ------------------------------------------------
 
+
+func _generate_shop_offers(category: String) -> Array[Dictionary]:
+	var pool := _build_shop_pool(category)
+	pool.shuffle()
+	var offers: Array[Dictionary] = []
+	for index in range(mini(3, pool.size())):
+		var offer: Dictionary = pool[index]
+		var rarity_cost := 0
+		match str(offer.get("rarity", "Обычное")):
+			"Редкое": rarity_cost = 3
+			"Эпическое": rarity_cost = 6
+			"Легендарное": rarity_cost = 10
+		offer["category"] = category
+		offer["cost"] = 5 + wave + rarity_cost + shop_reroll_count
+		offer["bought"] = false
+		offers.append(offer)
+	return offers
+
+
+func _select_shop_category(category: String) -> void:
+	if not shop_offer_groups.has(category):
+		return
+	shop_category = category
+	shop_offers.clear()
+	for offer in shop_offer_groups[category]:
+		shop_offers.append(offer.duplicate(true))
+	_refresh_shop_ui()
+	_update_hud()
+
+
+func _can_purchase_shop_item(item_id: String) -> bool:
+	if item_id.begins_with("weapon_"):
+		if int(inventory.get(item_id, 0)) > 0:
+			return false
+		var weapon_id := item_id.trim_prefix("weapon_")
+		for weapon in player.weapon_nodes:
+			if is_instance_valid(weapon) and str(weapon.weapon_id) == weapon_id:
+				return false
+		return true
+	var artifact := _get_item_definition(item_id)
+	if not artifact.is_empty():
+		return int(inventory.get(item_id, 0)) < int(artifact.get("max_stack", 1))
+	for upgrade in UPGRADES:
+		if str(upgrade.get("id", "")) == item_id:
+			return true
+	return false
+
+
+func _get_owned_active_artifacts() -> Array[String]:
+	var active_ids: Array[String] = []
+	for definition in ItemCatalog.ITEMS:
+		var item_id := str(definition.get("id", ""))
+		if str(definition.get("artifact_type", "passive")) == "active" and int(inventory.get(item_id, 0)) > 0:
+			active_ids.append(item_id)
+	return active_ids
+
+
+func _get_selected_active_cooldown() -> float:
+	if selected_active_artifact_id.is_empty():
+		return 0.0
+	return maxf(0.0, float(active_artifact_cooldowns.get(selected_active_artifact_id, 0.0)))
+
+
+func _sync_active_artifact_selection() -> void:
+	var active_ids := _get_owned_active_artifacts()
+	if active_ids.is_empty():
+		selected_active_artifact_id = ""
+		active_artifact_cooldown = 0.0
+	else:
+		if not active_ids.has(selected_active_artifact_id):
+			selected_active_artifact_id = active_ids[0]
+		active_artifact_cooldown = _get_selected_active_cooldown()
+	_refresh_inventory_active_buttons()
+
+
+func _select_active_artifact(item_id: String) -> void:
+	if not _get_owned_active_artifacts().has(item_id):
+		return
+	selected_active_artifact_id = item_id
+	_sync_active_artifact_selection()
+	_update_hud()
+
+
+func _cycle_active_artifact() -> void:
+	var active_ids := _get_owned_active_artifacts()
+	if active_ids.is_empty():
+		selected_active_artifact_id = ""
+		_update_hud()
+		return
+	var current_index := active_ids.find(selected_active_artifact_id)
+	var next_index := (current_index + 1) % active_ids.size()
+	selected_active_artifact_id = active_ids[next_index]
+	_sync_active_artifact_selection()
+	_update_hud()
+
+
+func _refresh_inventory_active_buttons() -> void:
+	for active_button in inventory_active_buttons:
+		if not is_instance_valid(active_button):
+			continue
+		var item_id := str(active_button.get_meta("inventory_item_id", ""))
+		var selected := item_id == selected_active_artifact_id
+		active_button.text = "ВЫБРАН · Q" if selected else "ВЫБРАТЬ"
+		active_button.disabled = selected
+
 func _get_item_definition(item_id: String) -> Dictionary:
 	for definition in ItemCatalog.ITEMS:
 		if str(definition.get("id", "")) == item_id:
@@ -1654,26 +1838,42 @@ func _get_any_item_definition(item_id: String) -> Dictionary:
 			return upgrade_definition
 	return {}
 
-
 func _activate_artifact() -> void:
-	if active_artifact_cooldown > 0.0:
+	_sync_active_artifact_selection()
+	if selected_active_artifact_id.is_empty():
+		return
+	var definition := _get_item_definition(selected_active_artifact_id)
+	var cooldown := float(active_artifact_cooldowns.get(selected_active_artifact_id, 0.0))
+	if definition.is_empty() or cooldown > 0.0:
+		return
+	var stacks := int(inventory.get(selected_active_artifact_id, 0))
+	if stacks <= 0:
 		return
 	var activated := false
-	for item_id in inventory.keys():
-		var definition := _get_item_definition(str(item_id))
-		if str(definition.get("artifact_type", "passive")) != "active" or int(inventory[item_id]) <= 0:
-			continue
-		match str(definition.get("active_action", "")):
-			"repair_burst":
-				player_hp = minf(max_hp, player_hp + 22.0 * int(inventory[item_id]))
-			"shockwave":
-				_damage_enemies_in_radius(player.global_position, 230.0, damage * 5.0 * int(inventory[item_id]))
-		activated = true
-		active_artifact_cooldown = float(definition.get("active_cooldown", 30.0))
-		break
-	if activated:
-		_update_hud()
-
+	match str(definition.get("active_action", "")):
+		"repair_burst":
+			var heal_amount := minf(max_hp - player_hp, 22.0 * stacks)
+			if heal_amount <= 0.01:
+				return
+			player_hp += heal_amount
+			activated = true
+		"shockwave":
+			var has_target := false
+			var radius_squared := 230.0 * 230.0
+			for enemy in enemies.get_children():
+				if is_instance_valid(enemy) and player.global_position.distance_squared_to(enemy.global_position) <= radius_squared:
+					has_target = true
+					break
+			if not has_target:
+				return
+			_damage_enemies_in_radius(player.global_position, 230.0, damage * 5.0 * stacks)
+			activated = true
+	if not activated:
+		return
+	active_artifact_cooldowns[selected_active_artifact_id] = float(definition.get("active_cooldown", 30.0))
+	active_artifact_activations[selected_active_artifact_id] = int(active_artifact_activations.get(selected_active_artifact_id, 0)) + 1
+	_sync_active_artifact_selection()
+	_update_hud()
 
 func _remove_inventory_item(item_id: String, sell: bool) -> void:
 	if not item_id.begins_with("weapon_") and _get_item_definition(item_id).is_empty():
@@ -1681,9 +1881,10 @@ func _remove_inventory_item(item_id: String, sell: bool) -> void:
 	var owned := int(inventory.get(item_id, 0))
 	if owned <= 0:
 		return
+	var inventory_was_open := inventory_active
 	if item_id.begins_with("weapon_"):
 		var weapon_id := item_id.trim_prefix("weapon_")
-		for weapon in player.weapon_nodes:
+		for weapon in player.weapon_nodes.duplicate():
 			if is_instance_valid(weapon) and str(weapon.weapon_id) == weapon_id:
 				player.weapon_nodes.erase(weapon)
 				weapon.queue_free()
@@ -1697,35 +1898,49 @@ func _remove_inventory_item(item_id: String, sell: bool) -> void:
 	owned -= 1
 	if owned <= 0:
 		inventory.erase(item_id)
+		var removed_definition := _get_item_definition(item_id)
+		if str(removed_definition.get("artifact_type", "")) == "active":
+			active_artifact_cooldowns.erase(item_id)
+			if item_id == selected_active_artifact_id:
+				selected_active_artifact_id = ""
 	else:
 		inventory[item_id] = owned
+	_sync_active_artifact_selection()
 	_recalculate_artifact_bonuses()
 	_refresh_player_equipment()
-	_toggle_inventory()
-	_toggle_inventory()
+	if inventory_was_open:
+		_close_inventory()
+		_toggle_inventory()
 	_update_hud()
 
-
-func _build_shop_pool() -> Array[Dictionary]:
+func _build_shop_pool(category: String = "all") -> Array[Dictionary]:
 	var pool: Array[Dictionary] = []
-	var weapon_stock := [
-		{"id":"weapon_sidearm","title":"Пистолет","description":"Быстрое точное оружие","rarity":"Обычное","cost":10},
-		{"id":"weapon_shotgun","title":"Дробовик","description":"Короткая очередь дроби с высоким уроном","rarity":"Редкое","cost":15},
-		{"id":"weapon_railgun","title":"Рельсотрон","description":"Медленный пробивной энергетический выстрел","rarity":"Эпическое","cost":20},
-		{"id":"weapon_orbital","title":"Эхо-излучатель","description":"Медленный энергетический снаряд по площади","rarity":"Эпическое","cost":18}
-	]
-	for weapon_offer in weapon_stock:
-		if int(inventory.get(str(weapon_offer.id), 0)) <= 0:
-			pool.append(weapon_offer.duplicate(true))
-	for upgrade in UPGRADES:
-		pool.append(upgrade.duplicate(true))
-	for definition in ItemCatalog.ITEMS:
-		var item_id := str(definition.get("id", ""))
-		var owned := int(inventory.get(item_id, 0))
-		if owned < int(definition.get("max_stack", 1)):
-			pool.append(definition.duplicate(true))
+	var include_weapons := category == "all" or category == "weapon"
+	var include_upgrades := category == "all" or category == "upgrade"
+	var include_artifacts := category == "all" or category.begins_with("artifact_") or category == "artifact"
+	if include_weapons:
+		var weapon_stock := [
+			{"id":"weapon_sidearm","title":"Пистолет","description":"Быстрое точное оружие","rarity":"Обычное","cost":10},
+			{"id":"weapon_shotgun","title":"Дробовик","description":"Короткая очередь дроби с высоким уроном","rarity":"Редкое","cost":15},
+			{"id":"weapon_railgun","title":"Рельсотрон","description":"Медленный пробивной энергетический выстрел","rarity":"Эпическое","cost":20},
+			{"id":"weapon_orbital","title":"Эхо-излучатель","description":"Медленный энергетический снаряд по площади","rarity":"Эпическое","cost":18}
+		]
+		for weapon_offer in weapon_stock:
+			if int(inventory.get(str(weapon_offer.id), 0)) <= 0:
+				pool.append(weapon_offer.duplicate(true))
+	if include_upgrades:
+		for upgrade in UPGRADES:
+			pool.append(upgrade.duplicate(true))
+	if include_artifacts:
+		for definition in ItemCatalog.ITEMS:
+			var item_id := str(definition.get("id", ""))
+			var artifact_type := str(definition.get("artifact_type", "passive"))
+			var item_category := "artifact_" + artifact_type
+			var owned := int(inventory.get(item_id, 0))
+			var matches_category := category == "all" or category == "artifact" or item_category == category
+			if matches_category and owned < int(definition.get("max_stack", 1)):
+				pool.append(definition.duplicate(true))
 	return pool
-
 
 func _recalculate_artifact_bonuses() -> void:
 	# Remove the previous derived contribution before rebuilding it from inventory.
@@ -1780,7 +1995,7 @@ func _recalculate_artifact_bonuses() -> void:
 	player_hp = minf(player_hp, max_hp)
 	dodge_chance = clampf(dodge_chance + float(applied["dodge"]), 0.0, 0.65)
 	armor = clampf(armor + float(applied["armor"]), 0.0, 0.75)
-	regen += float(applied["regen"]) + drone_regen
+	regen += float(applied["regen"])
 	artifact_damage_multiplier += armor_conversion
 	player.move_speed = player_base_move_speed * (1.0 + artifact_move_speed_multiplier)
 	applied["move_speed"] = artifact_move_speed_multiplier
@@ -2019,7 +2234,12 @@ func _save_run_checkpoint() -> void:
 		"artifact_move_speed_multiplier": artifact_move_speed_multiplier,
 		"artifact_luck": artifact_luck,
 		"adaptive_difficulty": adaptive_difficulty,
+		"adaptive_target": adaptive_target,
 		"difficulty_trend": difficulty_trend,
+		"wave_start_kills": wave_start_kills,
+		"wave_damage_taken": wave_damage_taken,
+		"selected_active_artifact": selected_active_artifact_id,
+		"active_artifact_cooldowns": active_artifact_cooldowns.duplicate(true),
 		"weapon_loadout": player.weapon_nodes.map(func(weapon: Node2D) -> String: return str(weapon.weapon_id))
 	}
 	var config := ConfigFile.new()
@@ -2081,7 +2301,17 @@ func _continue_saved_run() -> void:
 		player.add_weapon(str(weapon_id))
 		inventory["weapon_" + str(weapon_id)] = 1
 	adaptive_difficulty = clampf(float(state.get("adaptive_difficulty", 1.0)), 0.78, 1.65)
+	adaptive_target = clampf(float(state.get("adaptive_target", adaptive_difficulty)), 0.78, 1.65)
 	difficulty_trend = float(state.get("difficulty_trend", 0.0))
+	wave_start_kills = int(state.get("wave_start_kills", kills))
+	wave_damage_taken = float(state.get("wave_damage_taken", 0.0))
+	active_artifact_cooldowns = state.get("active_artifact_cooldowns", {}).duplicate(true)
+	selected_active_artifact_id = str(state.get("selected_active_artifact", ""))
+	if active_artifact_cooldowns.is_empty() and float(state.get("active_artifact_cooldown", 0.0)) > 0.0:
+		var old_active_ids := _get_owned_active_artifacts()
+		if not old_active_ids.is_empty():
+			active_artifact_cooldowns[old_active_ids[0]] = float(state.get("active_artifact_cooldown", 0.0))
+	_sync_active_artifact_selection()
 	_refresh_player_equipment()
 	item_cooldowns = state.get("item_cooldowns", {}).duplicate(true)
 	artifact_damage_multiplier = float(state.get("artifact_damage_multiplier", 0.0))
