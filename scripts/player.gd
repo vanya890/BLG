@@ -61,19 +61,31 @@ func add_weapon(weapon_id: String) -> bool:
 		"sidearm": ["Пистолет", "bullet", 0.72, 0.8, 680.0, Color("#d6b36f")],
 		"shotgun": ["Дробовик", "pellet", 1.65, 1.8, 490.0, Color("#d88a68")],
 		"railgun": ["Рельсотрон", "rail", 2.45, 3.2, 980.0, Color("#8bd5df")],
-		"orbital": ["Эхо-излучатель", "orb", 1.95, 1.35, 560.0, Color("#ae9bd4")]
+		"orbital": ["Эхо-излучатель", "orb", 1.95, 1.35, 560.0, Color("#ae9bd4")],
+		"flamethrower": ["Огнемёт", "fire", 0.95, 0.95, 420.0, Color("#e88c58")],
+		"tesla_coil": ["Катушка Теслы", "electric", 1.45, 1.7, 860.0, Color("#78d8e5")],
+		"grenade_launcher": ["Гранатомёт", "explosive", 2.4, 2.6, 390.0, Color("#b5a16e")],
+		"artillery": ["Полевая артиллерия", "artillery", 3.2, 3.8, 320.0, Color("#9b8872")],
+		"boomerang": ["Возвращатель", "thrown", 1.7, 1.4, 500.0, Color("#88c7a6")]
 	}
 	if not configs.has(weapon_id):
 		return false
 	var config: Array = configs[weapon_id]
 	var weapon: Node2D = WeaponScript.new()
 	weapon.configure(weapon_id, str(config[0]), str(config[1]), float(config[2]), float(config[3]), float(config[4]), config[5])
-	var index := weapon_nodes.size()
-	weapon.position = Vector2(20.0 if index % 2 == 0 else -20.0, -7.0 + float(index) * 11.0)
-	weapon.z_index = 4 + index
 	add_child(weapon)
 	weapon_nodes.append(weapon)
+	_rearrange_weapons()
 	return true
+
+
+func _rearrange_weapons() -> void:
+	var count := weapon_nodes.size()
+	for index in range(count):
+		var angle := -PI * 0.5 + TAU * float(index) / float(maxi(1, count))
+		var radius := 25.0 + float(index % 2) * 5.0
+		weapon_nodes[index].position = Vector2(cos(angle) * radius, sin(angle) * radius * 0.72)
+		weapon_nodes[index].z_index = 4 + index
 
 func _physics_process(_delta: float) -> void:
 	var direction := bot_direction if bot_enabled else Vector2.ZERO

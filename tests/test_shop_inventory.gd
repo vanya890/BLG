@@ -22,6 +22,12 @@ func _run() -> void:
 	var game := MainScript.new()
 	root.add_child(game)
 	await process_frame
+	var responsive_panel := PanelContainer.new()
+	game.ui_root.add_child(responsive_panel)
+	game._fit_center_panel(responsive_panel, Vector2(520.0, 600.0), Vector2(390.0, 844.0))
+	_check(responsive_panel.scale.x < 1.0 and responsive_panel.position.x >= 0.0 and responsive_panel.position.y >= 0.0, "modal panels fit inside a narrow portrait viewport")
+	game._fit_center_panel(responsive_panel, Vector2(560.0, 490.0), Vector2(960.0, 540.0))
+	_check(responsive_panel.scale.x <= 1.0 and responsive_panel.position.x >= 0.0 and responsive_panel.position.y >= 0.0, "modal panels fit inside a short landscape viewport")
 	_check(game.menu_active, "main menu initialized")
 	_check(game.player.weapon_nodes.size() == 4, "four initial weapons exist")
 	var passive_catalog := game._build_shop_pool("artifact_passive")
@@ -37,8 +43,13 @@ func _run() -> void:
 	for item in unique_catalog:
 		unique_only = unique_only and str(game._get_item_definition(str(item.id)).get("artifact_type", "")) == "unique"
 	_check(not passive_catalog.is_empty() and passive_only, "passive shop pool contains only passive artifacts")
-	_check(active_catalog.size() == 2 and active_only, "active shop pool contains only active artifacts")
+	_check(active_catalog.size() == 3 and active_only, "active shop pool contains only active artifacts")
 	_check(unique_catalog.size() == 1 and unique_only, "unique shop pool contains only the unique artifact")
+	game.inventory["cursed_heart"] = 1
+	game.inventory["cursed_trophy"] = 1
+	_check(game._get_curse_level() == 2, "curse intensity is the sum of owned cursed item stacks")
+	_check(game._should_spawn_cursed_wave(8, 2, 0.0), "cursed items can trigger an enhanced non-boss wave")
+	_check(not game._should_spawn_cursed_wave(10, 2, 0.0), "curses do not replace the scheduled fifth-wave boss")
 
 	# Two active items must have independent selection and cooldown state.
 	game.inventory["field_repair"] = 1
@@ -60,6 +71,14 @@ func _run() -> void:
 	game._activate_artifact()
 	_check(target.health < 100.0, "pulse bomb damages an enemy in range")
 	_check(is_equal_approx(float(game.active_artifact_cooldowns.get("pulse_bomb", 0.0)), 38.0), "pulse cooldown is independent from repair cooldown")
+	game.inventory["sentry_protocol"] = 1
+	game._sync_active_artifact_selection()
+	game._select_active_artifact("sentry_protocol")
+	game._activate_artifact()
+	_check(game.get_tree().get_nodes_in_group("active_turret").size() == 1, "active artifact deploys a strong temporary turret")
+	game.inventory["scrap_turret"] = 1
+	game._trigger_items("periodic", {"delta":24.0})
+	_check(game.get_tree().get_nodes_in_group("support_turret").size() == 1, "passive artifact periodically deploys a weaker support turret")
 	_check(float(game.active_artifact_cooldowns.get("field_repair", 0.0)) > 0.0, "repair cooldown remains active after pulse")
 
 	# Inventory must scroll and active cards must select the correct item.
@@ -149,6 +168,19 @@ func _run() -> void:
 	_check(game.max_hp < 100.0, "unique artifact applies its health trade-off")
 	_check(game.shop_category == "artifact_unique", "shop category state remains synchronized")
 
+	# The random baseline uses active items without a heuristic priority list.
+	game.inventory.erase("pulse_bomb")
+	game.player_hp = game.max_hp * 0.5
+	for active_id in game.active_artifact_cooldowns.keys():
+		game.active_artifact_cooldowns[active_id] = 0.0
+	var activations_before: Dictionary = game.active_artifact_activations.duplicate()
+	game._bot_random_activate_artifact()
+	var random_active_used := false
+	for active_id in game.active_artifact_activations.keys():
+		if int(game.active_artifact_activations[active_id]) > int(activations_before.get(active_id, 0)):
+			random_active_used = true
+	_check(random_active_used, "random baseline bot also uses an available active artifact")
+
 	# Adaptive difficulty must react to a single completed wave, including a weak one.
 	game.wave_start_kills = 100
 	game.kills = 117
@@ -162,7 +194,7 @@ func _run() -> void:
 	game._update_adaptive_difficulty()
 	var strong_target := game.adaptive_target
 	var strong_difficulty := game.adaptive_difficulty
-	_check(strong_target > 1.4 and strong_difficulty > 1.0, "strong wave raises adaptive threat")
+	_check(strong_target > 1.2 and strong_difficulty > 1.0, "strong wave raises adaptive threat without overreacting")
 	game.kills = 117
 	game.player_hp = 1.0
 	game.wave_damage_taken = 200.0

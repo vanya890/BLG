@@ -14,7 +14,7 @@ const COLORS := {
 	"living_battery": Color("#8cbf87"), "last_breath": Color("#d98a9c"),
 	"thunder_skin": Color("#e3c36f"), "collector_mask": Color("#c9bea0"),
 	"hunters_mark": Color("#d77e75"), "overclocked_barrel": Color("#d69b65"),
-	"mossy_plating": Color("#8eb087"), "hungry_orbit": Color("#a58bc7"),
+	"mossy_plating": Color("#8eb087"), "hungry_orbit": Color("#a58bc7"), "scrap_turret": Color("#7db9aa"), "sentry_protocol": Color("#e3bd70"), "cursed_heart": Color("#9b75ba"), "cursed_trophy": Color("#c58c69"),
 	"damage": Color("#d77e68"), "speed": Color("#79c7b5"), "rate": Color("#d8b46c"),
 	"health": Color("#d87979"), "magnet": Color("#8c9bc8"), "dodge": Color("#a58bc7"),
 	"harvest": Color("#c5a36d"), "lifesteal": Color("#d96e78"), "multishot": Color("#7bcfc2"),
@@ -103,6 +103,10 @@ func _draw() -> void:
 			draw_arc(Vector2.ZERO,r*0.65,0.0,TAU,32,cream,2.0)
 			draw_circle(Vector2(r*0.55,0),r*0.18,cream)
 			draw_set_transform(Vector2.ZERO, 0.0, Vector2.ONE)
+		"scrap_turret", "sentry_protocol":
+			draw_colored_polygon(PackedVector2Array([c+Vector2(-r*0.7,r*0.5),c+Vector2(-r*0.55,-r*0.25),c+Vector2(r*0.35,-r*0.35),c+Vector2(r*0.7,r*0.45)]), cream)
+			draw_rect(Rect2(c+Vector2(-r*0.05,-r*0.3),Vector2(r*0.95,r*0.28)), tint)
+			draw_circle(c+Vector2(-r*0.05,-r*0.15),r*0.25,dark)
 		_:
 			_draw_basic_upgrade(c,r,cream,dark,tint)
 	if stack_count > 1:

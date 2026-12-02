@@ -107,7 +107,7 @@
 
 
 ## Арсенал, персонажи, арены и события (2026-12-02)
-- Персонаж автоматически использует четыре независимых оружия: пистолет, дробовик, рельсотрон и эхо-излучатель. У каждого собственный силуэт, положение дула, скорострельность, урон, скорость и тип снаряда.
+- В начале забега установлены четыре независимых оружия; магазин позволяет приобрести ещё пять семейств. Все установленные образцы работают одновременно без переключения. У каждого собственный силуэт, положение дула, паттерн, боезапас, перезарядка, урон, скорость и тип снаряда.
 - Оружие наводится на ближайшего живого врага. Направление снаряда вычисляется от фактического дула к цели; локальная ось рисунка снаряда ориентирована по вектору полёта.
 - Переключения оружия нет. Все четыре ствола работают одновременно. Старое поле weapon_mode сохраняется только для совместимости со старыми файлами сохранения.
 - Пистолет поддерживает multishot; общие улучшения урона и скорости атаки влияют на весь арсенал.
@@ -138,7 +138,7 @@
 - Базовые улучшения нельзя удалить: они пока не представлены обратимыми модификаторами. Их кнопки управления отключены намеренно.
 - Активный артефакт выбирается в инвентаре; `E` переключает выбор, `Q` использует его. Кулдауны хранятся отдельно для каждого активного предмета.
 - Адаптивная сложность оценивает завершившийся раунд: долю убитых врагов, оставшееся здоровье, полученный в этой волне урон и скорость завершения. Сглаживание ограничивает резкие скачки; рабочий диапазон коэффициента угрозы — 0.78–1.65.
-- Полный интерактивный headless-тест: `godot --headless --path . --script res://tests/test_shop_inventory.gd`. Тест проверяет 38 условий, включая выбор и активацию артефактов, отдельные перезарядки, продажу и повторную покупку оружия, пять категорий магазина и реакции адаптивной сложности.
+- Полный интерактивный headless-тест: `godot --headless --path . --script res://tests/test_shop_inventory.gd`. Тест проверяет 52 условия, включая выбор и активацию артефактов, отдельные перезарядки, продажу и повторную покупку оружия, пять категорий магазина, ограничения характеристик, случайное использование активных артефактов и адаптивную компоновку панелей.
 - Проверка перехода первой волны в магазин: `20261202-141915-e5793dde`, состояние `PASSED`, 17 убийств, 100/100 HP, 0 ошибок stderr.
 
 
@@ -148,3 +148,36 @@
 - После 20-й волны здоровье врагов растёт с дополнительным нелинейным множителем; контактный урон увеличивается постепенно до 80-й волны.
 - Телеметрия содержит `effective_regen`, `enemy_health_scale`, `enemy_contact_damage`.
 - Проверка: 44 assertions PASS; 180 секунд bot survival PASS; поздний headless run до 61-й волны PASS (`20261202-143339-9e4eddbe`), 5 549 убийств, 11 боссов, 301/301 HP, effective_regen 7.6, enemy_health_scale 30.03, enemy_contact_damage 31.4. Бот не получил урон, поэтому нужен отдельный контролируемый тест столкновений.
+
+
+## Combat and Design Studio checks
+
+- Run `godot --headless --path . --script res://tests/test_combat_patterns.gd` for 42 firing-pattern, swept collision, projectile-effect, summoner, boss-schedule and dodge-cap assertions.
+- Run `godot --headless --path . --script res://tests/test_design_studio.gd` for Design Studio category/preset checks.
+- Run `godot --path . res://tools/design_studio.tscn` or open the scene and press F6 for graphical PNG export.
+- Current expected patterns: sidearm single shot, shotgun seven-pellet fan, railgun piercing shot, echo emitter three curved shots.
+- Test a high-speed projectile crossing a target at low frame rates; it must collide along its full swept path. Also test a projectile whose path misses the target; it must not snap toward or damage that target.
+- Dodge caps: mechanic 60%, idol 55%, guardian 45%.
+
+- Additional weapon pattern tests cover flame fan, electric bolt, explosive shell, artillery shell and returning blades.
+- Ammo checks: shotgun shell-by-shell reload; verify every other magazine refills only after its own reload timer.
+- Summoner checks: wait for the cast telegraph, verify two runner minions spawn and are counted in the wave.
+- Swarm checks: waves 4, 8, 12, 16 etc. use swarm rules unless the wave is a fifth-wave boss.
+- Curse checks: cursed artifacts increase curse level; verify enhanced waves and occasional empowered bosses, while every fifth-wave boss remains guaranteed.
+- Turret checks: active Sentry Protocol is stronger than the passive Folding Turret; passive turret count is capped and both use normal projectile collision.
+- Random balance baseline: launch with `--bot-random`, `TEST_END=duration`, and `TEST_TARGET=600`; repeat multiple seeds and compare the final wave. Target average is approximately wave 15, not a single lucky run.
+
+
+## Боевые системы, оружие и дизайн-инструменты (2026-12-02)
+- Девять семейств оружия: кинетический пистолет, дробовик, плазменный рельсотрон, магический эхо-излучатель, огнемёт, Tesla, гранатомёт, артиллерия и возвращающиеся лезвия.
+- Паттерны: одиночный выстрел, семь дробин веером, пробивающий луч, три искривлённых орба, пять огненных струй, электрическая цепь, взрывная граната, тяжёлый артиллерийский разрыв, парные возвращающиеся лезвия.
+- Снаряды не доводятся до цели после выпуска. Высокоскоростное столкновение проверяется swept-движением CharacterBody2D.move_and_collide.
+- Боезапас независим для каждого оружия. Дробовик заряжается по одному патрону; остальные используют собственные магазины и таймеры перезарядки.
+- Уклонение ограничено 60% для Механика, 55% для Айдола и 45% для Стража.
+- Призыватель телеграфирует каст и вызывает двух бегунов. Каждая четвёртая не-боссовая волна становится роем. Босс гарантирован на каждой пятой волне.
+- Проклятые предметы увеличивают бонусы и шанс усиленных волн/дополнительных боссов.
+- sentry_protocol — сильная активная турель; scrap_turret — слабая периодическая турель от пассивного артефакта.
+- EnemyDirector рассчитывает групповое steering толпы через spatial grid.
+- Design Studio: открыть res://tools/design_studio.tscn и запустить F6. Поддерживаются предметы, оружие, враги и персонажи; масштаб, поворот, оттенок, пауза анимации, прозрачный PNG и JSON preset.
+- Автотесты: tests/test_combat_patterns.gd — 42 assertions PASS; tests/test_shop_inventory.gd — 52 assertions PASS; tests/test_design_studio.gd — preset round-trip PASS, включая девять семейств оружия, прозрачный фон и заметки ревью.
+- Визуальный экспорт PNG и реальная проверка UI на узких экранах требуют GUI-рендерера. Headless-проверки не являются доказательством визуального качества.

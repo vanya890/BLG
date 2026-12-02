@@ -2,6 +2,7 @@ extends Node2D
 
 const PlayerScript = preload("res://scripts/player.gd")
 const EnemyScript = preload("res://scripts/enemy.gd")
+const EnemyDirectorScript = preload("res://scripts/enemy_director.gd")
 const ProjectileScript = preload("res://scripts/projectile.gd")
 const OrbScript = preload("res://scripts/xp_orb.gd")
 const ItemCatalog = preload("res://scripts/item_catalog.gd")
@@ -10,6 +11,8 @@ const ItemIconScript = preload("res://scripts/item_icon.gd")
 const WeaponScript = preload("res://scripts/weapon.gd")
 const CharacterCatalog = preload("res://scripts/character_catalog.gd")
 const WorldEventScript = preload("res://scripts/world_event.gd")
+const TurretScript = preload("res://scripts/turret.gd")
+const ImpactEffectScript = preload("res://scripts/impact_effect.gd")
 const RUN_SAVE_PATH := "user://last_run.cfg"
 const SETTINGS_PATH := "user://settings.cfg"
 
@@ -36,6 +39,8 @@ var projectiles: Node2D
 var orbs: Node2D
 var canvas: CanvasLayer
 var ui_root: Control
+var hud_panel: PanelContainer
+var inventory_hint_label: Label
 var timer_label: Label
 var stats_label: Label
 var hp_label: Label
@@ -75,6 +80,9 @@ var bosses_killed := 0
 var level_up_active := false
 var game_over := false
 var boss_spawned_this_wave := false
+var swarm_wave_active := false
+var cursed_wave_active := false
+var cursed_boss_pending := false
 var selected_character := "mechanic"
 var selected_map := "random"
 var current_map := "scrapyard"
@@ -93,7 +101,16 @@ var wave_enemies_spawned := 0
 var wave_kill_target := 0
 var banner_timer := 0.0
 var bot_enabled := false
+var bot_random_mode := false
+var bot_random_timer := 0.0
+var bot_random_direction := Vector2.ZERO
 var bot_report_timer := 0.0
+var enemy_ai_ms := 0.0
+var _enemy_ai_time_sum := 0.0
+var _enemy_ai_sample_count := 0
+var _enemy_ai_avg_ms := 0.0
+var _enemy_ai_max_ms := 0.0
+var _enemy_ai_last_max_ms := 0.0
 var bot_run_started_at := ""
 var bot_upgrade_history: Array[String] = []
 var bot_damage_taken := 0.0
@@ -124,6 +141,8 @@ var menu_active := false
 var pause_active := false
 var main_menu_panel: PanelContainer
 var pause_panel: PanelContainer
+var level_up_panel: PanelContainer
+var game_over_panel: PanelContainer
 var inventory_active := false
 var inventory_panel: PanelContainer
 var inventory_active_buttons: Array[Button] = []
@@ -185,7 +204,8 @@ func _ready() -> void:
 		randomize()
 		bot_seed = randi()
 	bot_run_started_at = Time.get_datetime_string_from_system()
-	bot_enabled = OS.get_cmdline_user_args().has("--bot") or OS.get_environment("BOT_ENABLED") == "1"
+	bot_random_mode = OS.get_cmdline_user_args().has("--bot-random") or OS.get_environment("BOT_RANDOM") == "1"
+	bot_enabled = OS.get_cmdline_user_args().has("--bot") or bot_random_mode or OS.get_environment("BOT_ENABLED") == "1"
 	for argument in OS.get_cmdline_user_args():
 		if argument.begins_with("--character="):
 			selected_character = argument.trim_prefix("--character=")
@@ -213,6 +233,11 @@ func _ready() -> void:
 func _process(delta: float) -> void:
 	if level_up_active or game_over or shop_active or menu_active or pause_active or inventory_active:
 		return
+	if is_instance_valid(player) and is_instance_valid(enemies):
+		enemy_ai_ms = EnemyDirectorScript.update_group_steering(enemies.get_children(), player.global_position)
+		_enemy_ai_time_sum += enemy_ai_ms
+		_enemy_ai_sample_count += 1
+		_enemy_ai_max_ms = maxf(_enemy_ai_max_ms, enemy_ai_ms)
 	_perf_sample_elapsed += delta
 	_perf_frame_count += 1
 	_perf_frame_time_sum += delta
@@ -223,6 +248,11 @@ func _process(delta: float) -> void:
 		_perf_last_min_fps = _perf_min_fps
 		_perf_avg_frame_ms = 1000.0 * _perf_frame_time_sum / maxf(float(_perf_frame_count), 1.0)
 		_perf_last_max_frame_ms = _perf_max_frame_ms
+		_enemy_ai_avg_ms = _enemy_ai_time_sum / maxf(float(_enemy_ai_sample_count), 1.0)
+		_enemy_ai_last_max_ms = _enemy_ai_max_ms
+		_enemy_ai_max_ms = 0.0
+		_enemy_ai_time_sum = 0.0
+		_enemy_ai_sample_count = 0
 		_perf_max_frame_ms = 0.0
 		_perf_sample_elapsed = 0.0
 		_perf_frame_count = 0
@@ -321,9 +351,10 @@ func _create_hud() -> void:
 	ui_root.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	ui_root.theme = _build_game_theme()
 	canvas.add_child(ui_root)
-	var panel := PanelContainer.new()
-	panel.position = Vector2(24, 22)
-	panel.custom_minimum_size = Vector2(365, 236)
+	hud_panel = PanelContainer.new()
+	hud_panel.position = Vector2(24, 22)
+	hud_panel.custom_minimum_size = Vector2(365, 236)
+	var panel := hud_panel
 	panel.add_theme_stylebox_override("panel", _panel_style(Color("#26363a"), Color("#d5a85e")))
 	ui_root.add_child(panel)
 	var stack := VBoxContainer.new()
@@ -348,6 +379,7 @@ func _create_hud() -> void:
 	stack.add_child(timer_label)
 	stats_label = Label.new()
 	stats_label.add_theme_font_size_override("font_size", 12)
+	stats_label.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	stats_label.add_theme_color_override("font_color", Color("#d4d0bf"))
 	stack.add_child(stats_label)
 	hp_label = Label.new()
@@ -364,6 +396,7 @@ func _create_hud() -> void:
 	stack.add_child(xp_label)
 	weapon_label = Label.new()
 	weapon_label.add_theme_font_size_override("font_size", 11)
+	weapon_label.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	weapon_label.add_theme_color_override("font_color", Color("#9ed9c9"))
 	stack.add_child(weapon_label)
 	wave_banner = Label.new()
@@ -378,17 +411,64 @@ func _create_hud() -> void:
 	controls_label.add_theme_font_size_override("font_size", 11)
 	controls_label.add_theme_color_override("font_color", Color("#a7ada2"))
 	ui_root.add_child(controls_label)
-	var inventory_hint := Label.new()
-	inventory_hint.text = "I  СНАРЯЖЕНИЕ"
-	inventory_hint.position = Vector2(24, 610)
-	inventory_hint.add_theme_font_size_override("font_size", 11)
-	inventory_hint.add_theme_color_override("font_color", Color("#e5c27e"))
-	ui_root.add_child(inventory_hint)
+	inventory_hint_label = Label.new()
+	inventory_hint_label.text = "I  СНАРЯЖЕНИЕ"
+	inventory_hint_label.position = Vector2(24, 610)
+	inventory_hint_label.add_theme_font_size_override("font_size", 11)
+	inventory_hint_label.add_theme_color_override("font_color", Color("#e5c27e"))
+	ui_root.add_child(inventory_hint_label)
 	inventory_strip = HBoxContainer.new()
 	inventory_strip.position = Vector2(24, 632)
 	inventory_strip.add_theme_constant_override("separation", 6)
 	ui_root.add_child(inventory_strip)
 	_refresh_inventory_strip()
+	get_viewport().size_changed.connect(_on_viewport_resized)
+	_on_viewport_resized()
+
+
+
+func _fit_center_panel(panel: Control, desired_size: Vector2, viewport_override: Vector2 = Vector2.ZERO) -> void:
+	var viewport_size := viewport_override if viewport_override.x > 0.0 and viewport_override.y > 0.0 else get_viewport_rect().size
+	var available := Vector2(maxf(220.0, viewport_size.x - 24.0), maxf(220.0, viewport_size.y - 24.0))
+	var fit_scale := minf(1.0, minf(available.x / desired_size.x, available.y / desired_size.y))
+	panel.custom_minimum_size = desired_size
+	panel.size = desired_size
+	panel.scale = Vector2.ONE * fit_scale
+	panel.position = (viewport_size - desired_size * fit_scale) * 0.5
+
+
+func _on_viewport_resized() -> void:
+	var viewport_size := get_viewport_rect().size
+	if is_instance_valid(hud_panel):
+		hud_panel.position = Vector2(12.0, 12.0)
+		hud_panel.custom_minimum_size.x = clampf(viewport_size.x - 24.0, 180.0, 365.0)
+	if is_instance_valid(wave_banner):
+		wave_banner.position = Vector2(0.0, 12.0)
+		wave_banner.size = Vector2(viewport_size.x, 54.0)
+	if is_instance_valid(controls_label):
+		controls_label.position = Vector2(12.0, maxf(250.0, viewport_size.y - 82.0))
+		controls_label.size = Vector2(maxf(220.0, viewport_size.x - 24.0), 30.0)
+		controls_label.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	if is_instance_valid(inventory_hint_label):
+		inventory_hint_label.position = Vector2(12.0, maxf(270.0, viewport_size.y - 52.0))
+	if is_instance_valid(inventory_strip):
+		inventory_strip.position = Vector2(12.0, maxf(292.0, viewport_size.y - 28.0))
+		inventory_strip.size = Vector2(maxf(220.0, viewport_size.x - 24.0), 24.0)
+		inventory_strip.clip_contents = true
+	if is_instance_valid(main_menu_panel):
+		_fit_center_panel(main_menu_panel, Vector2(520.0, 600.0))
+	if is_instance_valid(shop_panel):
+		_fit_center_panel(shop_panel, Vector2(560.0, 490.0))
+	if is_instance_valid(pause_panel):
+		_fit_center_panel(pause_panel, Vector2(380.0, 300.0))
+	if is_instance_valid(inventory_panel):
+		_fit_center_panel(inventory_panel, Vector2(660.0, 500.0))
+	if is_instance_valid(settings_panel):
+		_fit_center_panel(settings_panel, Vector2(460.0, 320.0))
+	if is_instance_valid(level_up_panel):
+		_fit_center_panel(level_up_panel, Vector2(480.0, 380.0))
+	if is_instance_valid(game_over_panel):
+		_fit_center_panel(game_over_panel, Vector2(400.0, 250.0))
 
 
 func _build_game_theme() -> Theme:
@@ -468,7 +548,7 @@ func _toggle_inventory() -> void:
 	get_tree().paused = true
 	inventory_panel = PanelContainer.new()
 	inventory_panel.process_mode = Node.PROCESS_MODE_ALWAYS
-	inventory_panel.position = get_viewport_rect().size * 0.5 - Vector2(330, 250)
+	_fit_center_panel(inventory_panel, Vector2(660.0, 500.0))
 	inventory_panel.custom_minimum_size = Vector2(660, 500)
 	inventory_panel.add_theme_stylebox_override("panel", _panel_style(Color("#303b3a"), Color("#d6ad68")))
 	ui_root.add_child(inventory_panel)
@@ -575,10 +655,35 @@ func _panel_style(background: Color, border: Color) -> StyleBoxFlat:
 	return style
 
 
+func _is_boss_wave(wave_number: int) -> bool:
+	return wave_number > 0 and wave_number % 5 == 0
+
+
+func _is_swarm_wave(wave_number: int) -> bool:
+	return wave_number % 4 == 0 and not _is_boss_wave(wave_number)
+
+
+func _get_curse_level() -> int:
+	var total := 0
+	for definition in ItemCatalog.ITEMS:
+		if bool(definition.get("cursed", false)):
+			total += int(inventory.get(str(definition.get("id", "")), 0))
+	return total
+
+
+func _should_spawn_cursed_wave(wave_number: int, curse_level: int, roll: float) -> bool:
+	if curse_level <= 0 or wave_number < 3 or _is_boss_wave(wave_number):
+		return false
+	var chance := clampf(0.10 + float(mini(wave_number, 20)) * 0.015 + float(curse_level - 1) * 0.12, 0.0, 0.65)
+	return roll < chance
+
+
 func _start_wave() -> void:
 	_mark_test_start("first_wave")
 	item_kills_this_wave = 0
 	item_low_health_used = false
+	for weapon in player.weapon_nodes:
+		weapon.refill_ammo()
 	wave_time = 0.0
 	wave_start_kills = kills
 	wave_damage_taken = 0.0
@@ -587,9 +692,25 @@ func _start_wave() -> void:
 	boss_spawned_this_wave = false
 	wave_enemies_spawned = 0
 	var wave_pressure := clampf(adaptive_difficulty, 0.78, 1.65)
-	wave_kill_target = maxi(8, int(round((12 + wave * 5) * wave_pressure)))
+	wave_kill_target = maxi(8, int(round((10 + wave * 4) * wave_pressure)))
+	swarm_wave_active = _is_swarm_wave(wave)
+	cursed_wave_active = false
+	cursed_boss_pending = false
+	var curse_level := _get_curse_level()
+	if swarm_wave_active:
+		wave_kill_target = int(ceil(float(wave_kill_target) * 1.55))
+		spawn_timer = 0.28
+	if _should_spawn_cursed_wave(wave, curse_level, randf()):
+		cursed_wave_active = true
+		wave_kill_target = int(ceil(float(wave_kill_target) * (1.0 + 0.24 * float(curse_level))))
+		cursed_boss_pending = randf() < minf(0.45, 0.08 + 0.10 * float(curse_level))
 	banner_timer = 3.0
-	wave_banner.text = "ВОЛНА %d" % wave
+	var wave_modifiers := ""
+	if swarm_wave_active:
+		wave_modifiers += "  •  РОЙ"
+	if cursed_wave_active:
+		wave_modifiers += "  •  ПРОКЛЯТИЕ"
+	wave_banner.text = "ВОЛНА %d%s" % [wave, wave_modifiers]
 	wave_banner.visible = true
 	_save_run_checkpoint()
 	if wave % 5 == 0:
@@ -602,9 +723,15 @@ func _spawn_enemy() -> void:
 	var angle := randf() * TAU
 	var spawn_position := player.global_position + Vector2.RIGHT.rotated(angle) * randf_range(540, 640)
 	var kind := "grunt"
-	if wave % 5 == 0 and not boss_spawned_this_wave:
+	if _is_boss_wave(wave) and not boss_spawned_this_wave:
 		kind = "boss"
 		boss_spawned_this_wave = true
+	elif cursed_boss_pending and not boss_spawned_this_wave:
+		kind = "boss"
+		boss_spawned_this_wave = true
+		cursed_boss_pending = false
+	elif wave >= 4 and randf() < 0.13:
+		kind = "summoner"
 	elif wave >= 3 and randf() < 0.22:
 		kind = "tank"
 	elif wave >= 2 and randf() < 0.32:
@@ -624,6 +751,9 @@ func _spawn_enemy() -> void:
 	elif kind == "boss":
 		hp *= 30.0
 		speed *= 0.62
+	elif kind == "summoner":
+		hp *= 2.2
+		speed *= 0.66
 	elif kind == "zombie_girl":
 		hp *= 1.25
 		speed *= 0.9
@@ -633,22 +763,72 @@ func _spawn_enemy() -> void:
 	elif kind == "idol_zombie":
 		hp *= 0.85
 		speed *= 1.15
+	if swarm_wave_active and kind != "boss":
+		hp *= 0.62
+		speed *= 1.14
+	if cursed_wave_active:
+		hp *= 1.35
+		speed *= 1.08
+		if kind == "boss":
+			hp *= 1.45
 	enemy_spawn_counts[kind] = int(enemy_spawn_counts.get(kind, 0)) + 1
 	var enemy := EnemyScript.new()
 	enemies.add_child(enemy)
 	enemy.global_position = spawn_position
 	enemy.setup(player, hp, speed, kind, wave)
 	enemy.died.connect(_on_enemy_died)
+	enemy.summon_requested.connect(_on_enemy_summon_requested)
 	wave_enemies_spawned += 1
 	if kind == "boss":
 		_check_test_end("boss_spawn")
+
+
+func _on_enemy_summon_requested(world_position: Vector2, amount: int) -> void:
+	if game_over or shop_active:
+		return
+	call_deferred("_spawn_summoned_minions", world_position, amount)
+
+
+func _spawn_summoned_minions(world_position: Vector2, amount: int) -> void:
+	if game_over or shop_active:
+		return
+	for index in range(amount):
+		var angle := TAU * float(index) / float(maxi(1, amount)) + randf_range(-0.2, 0.2)
+		var minion := EnemyScript.new()
+		enemies.add_child(minion)
+		minion.global_position = world_position + Vector2.RIGHT.rotated(angle) * randf_range(24.0, 42.0)
+		minion.setup(player, 2.0 * _get_enemy_health_scale() * 0.55, 92.0 * (1.0 + wave * 0.02), "runner", wave)
+		minion.died.connect(_on_enemy_died)
+		minion.summon_requested.connect(_on_enemy_summon_requested)
+		wave_enemies_spawned += 1
+
+
+func _get_weapon_ammo_state() -> Dictionary:
+	var result: Dictionary = {}
+	for weapon in player.weapon_nodes:
+		result[str(weapon.weapon_id)] = {
+			"ammo": int(weapon.ammo),
+			"reload_remaining": float(weapon.reload_remaining)
+		}
+	return result
+
+
+func _get_dodge_cap() -> float:
+	match selected_character:
+		"guardian": return 0.45
+		"idol": return 0.55
+		_: return 0.60
+
+
+func _add_dodge_chance(amount: float) -> void:
+	dodge_chance = clampf(dodge_chance + amount, 0.0, _get_dodge_cap())
 
 
 func _get_nearest_enemy() -> Node2D:
 	var nearest: Node2D
 	var nearest_distance := INF
 	for enemy in enemies.get_children():
-		if not is_instance_valid(enemy) or enemy.is_queued_for_deletion():
+		if not is_instance_valid(enemy) or enemy.is_queued_for_deletion() or bool(enemy.get("is_dead")):
 			continue
 		var distance := player.global_position.distance_squared_to(enemy.global_position)
 		if distance < nearest_distance:
@@ -670,10 +850,12 @@ func _update_arsenal(delta: float) -> void:
 		if weapon.tick(delta):
 			var muzzle_position: Vector2 = weapon.get_muzzle_position()
 			var direction: Vector2 = muzzle_position.direction_to(nearest.global_position)
-			var shot_count := multishot if weapon.weapon_id == "sidearm" else 1
-			for shot in range(shot_count):
-				var spread := (float(shot) - float(shot_count - 1) * 0.5) * 0.055
-				_spawn_projectile(direction.rotated(spread), weapon.projectile_kind, base_damage * weapon.damage_scale, muzzle_position, weapon.projectile_speed)
+			var extra_shots := multishot if weapon.weapon_id == "sidearm" else 1
+			for shot in weapon.build_volley(direction, extra_shots):
+				var shot_direction: Vector2 = shot.get("direction", direction)
+				var shot_damage: float = base_damage * float(weapon.damage_scale) * float(shot.get("damage_scale", 1.0))
+				var shot_speed: float = float(weapon.projectile_speed) * float(shot.get("speed_scale", 1.0))
+				_spawn_projectile(shot_direction, weapon.projectile_kind, shot_damage, muzzle_position, shot_speed, int(shot.get("pierce", 0)), float(shot.get("curve_rate", 0.0)))
 			_trigger_items("on_volley", {"direction": direction, "weapon": weapon.weapon_id})
 	if drone_level > 0:
 		attack_timer -= delta
@@ -682,7 +864,21 @@ func _update_arsenal(delta: float) -> void:
 			attack_timer = maxf(0.2, 0.7 / float(drone_level))
 
 
-func _spawn_projectile(direction: Vector2, kind: String = "bullet", shot_damage: float = -1.0, origin: Vector2 = Vector2.ZERO, shot_speed: float = -1.0) -> void:
+func _deploy_turret(position: Vector2, duration: float, power: float, interval: float, tint: Color, max_range: float = 430.0, support: bool = true) -> void:
+	var turret: Node2D = TurretScript.new()
+	world.add_child(turret)
+	turret.global_position = position
+	turret.max_range = max_range
+	turret.configure(enemies, duration, power, interval, tint)
+	turret.add_to_group("support_turret" if support else "active_turret")
+	turret.fire_requested.connect(_on_turret_fire)
+
+
+func _on_turret_fire(origin: Vector2, direction: Vector2, shot_damage: float, shot_speed: float, projectile_kind: String) -> void:
+	_spawn_projectile(direction, projectile_kind, shot_damage, origin, shot_speed)
+
+
+func _spawn_projectile(direction: Vector2, kind: String = "bullet", shot_damage: float = -1.0, origin: Vector2 = Vector2.ZERO, shot_speed: float = -1.0, pierce: int = 0, curve_rate: float = 0.0) -> void:
 	var projectile := ProjectileScript.new()
 	projectile.set_projectile_kind(kind)
 	projectiles.add_child(projectile)
@@ -691,10 +887,13 @@ func _spawn_projectile(direction: Vector2, kind: String = "bullet", shot_damage:
 	var was_critical := randf() < minf(0.85, crit_chance + artifact_luck * 0.001)
 	if was_critical:
 		final_damage *= 2.0
-	projectile.configure(direction, final_damage, was_critical)
+	projectile.configure(direction, final_damage, was_critical, pierce, curve_rate)
 	if shot_speed > 0.0:
 		projectile.speed = shot_speed
 	projectile.hit_enemy.connect(_on_projectile_hit)
+	projectile.explosion_requested.connect(_on_projectile_explosion)
+	if kind == "thrown":
+		projectile.return_target = player
 
 
 func _on_enemy_died(world_position: Vector2, xp_value: int) -> void:
@@ -739,7 +938,7 @@ func _update_contact_damage(delta: float) -> void:
 			if enemy.get("enemy_kind") == "boss":
 				hit *= 1.8
 			player_hp = maxf(0.0, player_hp - hit)
-			contact_timer = 0.75
+			contact_timer = 0.90
 			if player_hp <= 0.0:
 				_show_game_over()
 			return
@@ -826,13 +1025,13 @@ func _apply_kill_heal(amount: float) -> void:
 
 func _get_enemy_health_scale() -> float:
 	var late_wave_pressure := pow(1.0 + maxf(0.0, float(wave - 20)) * 0.018, 1.35)
-	return (1.0 + wave * 0.17) * clampf(adaptive_difficulty, 0.78, 1.65) * late_wave_pressure
+	return (1.0 + wave * 0.14) * clampf(adaptive_difficulty, 0.78, 1.65) * late_wave_pressure
 
 
 func _get_enemy_contact_damage() -> float:
 	# Contact pressure continues to rise in long runs, but remains deterministic and readable.
 	var late_wave_pressure := 1.0 + minf(float(wave), 80.0) * 0.035
-	return 8.0 * clampf(adaptive_difficulty, 0.78, 1.65) * late_wave_pressure
+	return 5.0 * clampf(adaptive_difficulty, 0.78, 1.65) * late_wave_pressure
 
 
 func _update_adaptive_difficulty() -> void:
@@ -844,7 +1043,7 @@ func _update_adaptive_difficulty() -> void:
 	var damage_score := 1.0 - clampf(wave_damage_taken / damage_limit, 0.0, 1.0)
 	var performance_score := health_score * 0.45 + clear_ratio * 0.35 + damage_score * 0.20
 	var fast_clear_bonus := 0.08 if wave_time < wave_duration * 0.55 and clear_ratio >= 0.95 else 0.0
-	adaptive_target = clampf(0.90 + (performance_score - 0.45) * 1.15 + fast_clear_bonus, 0.78, 1.65)
+	adaptive_target = clampf(0.82 + (performance_score - 0.50) * 0.85 + fast_clear_bonus, 0.75, 1.50)
 	# A damped controller reacts to the completed round, not lifetime kill totals.
 	difficulty_trend = lerpf(difficulty_trend, adaptive_target - adaptive_difficulty, 0.35)
 	adaptive_difficulty = clampf(adaptive_difficulty + difficulty_trend * 0.35, 0.78, 1.65)
@@ -895,7 +1094,7 @@ func _open_shop(harvest_bonus: int) -> void:
 		shop_offers.append(offer.duplicate(true))
 	get_tree().paused = true
 	shop_panel = PanelContainer.new()
-	shop_panel.position = get_viewport_rect().size * 0.5 - Vector2(280, 245)
+	_fit_center_panel(shop_panel, Vector2(560.0, 490.0))
 	shop_panel.custom_minimum_size = Vector2(560, 490)
 	shop_panel.add_theme_stylebox_override("panel", _panel_style(Color("#303b3a"), Color("#e6b85c")))
 	ui_root.add_child(shop_panel)
@@ -1076,7 +1275,7 @@ func _apply_shop_upgrade(upgrade_id: String) -> void:
 			max_hp += 20.0
 			player_hp = minf(max_hp, player_hp + 20.0)
 		"magnet": xp_magnet *= 1.30
-		"dodge": dodge_chance = minf(0.55, dodge_chance + 0.07)
+		"dodge": _add_dodge_chance(0.07)
 		"harvest": harvest_multiplier *= 1.25
 		"lifesteal": lifesteal += 0.5
 		"multishot": multishot += 1
@@ -1103,6 +1302,25 @@ func _bot_shop_turn() -> void:
 		return
 	var previous_category := shop_category
 	var purchases := 0
+	if bot_random_mode:
+		while purchases < 9:
+			var affordable: Array[Dictionary] = []
+			for category_value in shop_offer_groups.keys():
+				var category_id := str(category_value)
+				var offers: Array = shop_offer_groups[category_id]
+				for index in range(offers.size()):
+					var offer: Dictionary = offers[index]
+					if not bool(offer.get("bought", false)) and materials >= int(offer.get("cost", 0)):
+						affordable.append({"category": category_id, "index": index})
+			if affordable.is_empty():
+				break
+			var selected: Dictionary = affordable.pick_random()
+			_select_shop_category(str(selected.category))
+			_buy_shop_item(int(selected.index))
+			purchases += 1
+		_select_shop_category(previous_category)
+		_close_shop()
+		return
 	while purchases < 9:
 		var best_category := ""
 		var best_index := -1
@@ -1140,6 +1358,14 @@ func _close_shop() -> void:
 
 
 func _bot_intermission_update() -> void:
+	if bot_random_mode:
+		bot_random_timer -= get_process_delta_time()
+		if bot_random_timer <= 0.0:
+			bot_random_direction = Vector2.RIGHT.rotated(randf_range(0.0, TAU))
+			bot_random_timer = randf_range(0.35, 1.1)
+		player.bot_enabled = true
+		player.bot_direction = bot_random_direction
+		return
 	# Stay still during downtime unless there is nearby experience to collect.
 	var nearest_orb: Node2D
 	var nearest_distance := INF
@@ -1188,7 +1414,7 @@ func _show_main_menu() -> void:
 	menu_active = true
 	get_tree().paused = true
 	main_menu_panel = PanelContainer.new()
-	main_menu_panel.position = get_viewport_rect().size * 0.5 - Vector2(260, 300)
+	_fit_center_panel(main_menu_panel, Vector2(520.0, 600.0))
 	main_menu_panel.custom_minimum_size = Vector2(520, 600)
 	main_menu_panel.add_theme_stylebox_override("panel", _panel_style(Color("#26363a"), Color("#d5a85e")))
 	ui_root.add_child(main_menu_panel)
@@ -1294,7 +1520,7 @@ func _pause_game() -> void:
 	pause_active = true
 	get_tree().paused = true
 	pause_panel = PanelContainer.new()
-	pause_panel.position = get_viewport_rect().size * 0.5 - Vector2(190, 150)
+	_fit_center_panel(pause_panel, Vector2(380.0, 300.0))
 	pause_panel.custom_minimum_size = Vector2(380, 300)
 	pause_panel.add_theme_stylebox_override("panel", _panel_style(Color("#303b3a"), Color("#84cbb7")))
 	ui_root.add_child(pause_panel)
@@ -1338,8 +1564,9 @@ func _resume_game() -> void:
 func _show_level_up() -> void:
 	level_up_active = true
 	get_tree().paused = true
-	var panel := PanelContainer.new()
-	panel.position = get_viewport_rect().size * 0.5 - Vector2(240, 190)
+	level_up_panel = PanelContainer.new()
+	var panel := level_up_panel
+	_fit_center_panel(panel, Vector2(480.0, 380.0))
 	panel.custom_minimum_size = Vector2(480, 380)
 	panel.add_theme_stylebox_override("panel", _panel_style(Color("#303b3a"), Color("#84cbb7")))
 	ui_root.add_child(panel)
@@ -1392,7 +1619,9 @@ func _show_level_up() -> void:
 		details.add_child(upgrade_description)
 		button.pressed.connect(_apply_upgrade.bind(upgrade, panel))
 		stack.add_child(button)
-	if bot_enabled:
+	if bot_enabled and bot_random_mode:
+		get_tree().create_timer(0.35, true, false, true).timeout.connect(_apply_upgrade.bind(choices.pick_random(), panel))
+	elif bot_enabled:
 		var best: Dictionary = choices[0]
 		var best_score := -INF
 		for candidate in choices:
@@ -1443,7 +1672,7 @@ func _apply_upgrade(upgrade: Dictionary, panel: PanelContainer) -> void:
 		"magnet":
 			xp_magnet *= 1.45
 		"dodge":
-			dodge_chance = minf(0.55, dodge_chance + 0.07)
+			_add_dodge_chance(0.07)
 		"harvest":
 			harvest_multiplier *= 1.25
 		"lifesteal":
@@ -1478,8 +1707,9 @@ func _show_game_over() -> void:
 	if bot_enabled:
 		_write_bot_report(true)
 	get_tree().paused = true
-	var panel := PanelContainer.new()
-	panel.position = get_viewport_rect().size * 0.5 - Vector2(200, 125)
+	game_over_panel = PanelContainer.new()
+	var panel := game_over_panel
+	_fit_center_panel(panel, Vector2(400.0, 250.0))
 	panel.custom_minimum_size = Vector2(400, 250)
 	panel.add_theme_stylebox_override("panel", _panel_style(Color("#2b1d2b"), Color("#ff8b67")))
 	ui_root.add_child(panel)
@@ -1539,7 +1769,13 @@ func _update_hud(_force: bool = true) -> void:
 	if xp_text != _hud_last_xp_text:
 		_hud_last_xp_text = xp_text
 		xp_label.text = xp_text
-	var weapon_text := "АРСЕНАЛ: %d АВТООРУЖИЯ  •  УРОН %.1f  •  БОТ %s [F6]" % [player.weapon_nodes.size(), damage, "ON" if bot_enabled else "OFF"]
+	var ammo_summary := ""
+	var short_weapon_names := {"sidearm":"Пист", "shotgun":"Дроб", "railgun":"Рельс", "orbital":"Эхо", "flamethrower":"Огонь", "tesla_coil":"Тесла", "grenade_launcher":"Гран", "artillery":"Арт", "boomerang":"Лезв"}
+	for weapon in player.weapon_nodes:
+		var reload_mark := "↻" if float(weapon.reload_remaining) > 0.0 else ""
+		var ammo_text := "%s %d/%d%s" % [str(short_weapon_names.get(str(weapon.weapon_id), weapon.weapon_id)), int(weapon.ammo), int(weapon.ammo_capacity), reload_mark]
+		ammo_summary += ("  ·  " if not ammo_summary.is_empty() else "") + ammo_text
+	var weapon_text := "АРСЕНАЛ: %d  •  УРОН %.1f  •  БОТ %s [F6]\nБОЕЗАПАС: %s" % [player.weapon_nodes.size(), damage, "ON" if bot_enabled else "OFF", ammo_summary]
 	if weapon_text != _hud_last_weapon_text:
 		_hud_last_weapon_text = weapon_text
 		weapon_label.text = weapon_text
@@ -1552,7 +1788,33 @@ func _update_hud(_force: bool = true) -> void:
 
 
 
-func _bot_update(_delta: float) -> void:
+func _bot_random_activate_artifact() -> void:
+	var available: Array[String] = []
+	for definition in ItemCatalog.ITEMS:
+		if str(definition.get("artifact_type", "passive")) != "active":
+			continue
+		var item_id := str(definition.get("id", ""))
+		if int(inventory.get(item_id, 0)) > 0 and float(active_artifact_cooldowns.get(item_id, 0.0)) <= 0.0:
+			available.append(item_id)
+	if available.is_empty():
+		return
+	_select_active_artifact(available.pick_random())
+	_activate_artifact()
+
+
+func _bot_update(delta: float) -> void:
+	if bot_random_mode:
+		bot_random_timer -= delta
+		if bot_random_timer <= 0.0:
+			bot_random_direction = Vector2(randf_range(-1.0, 1.0), randf_range(-1.0, 1.0)).normalized()
+			if bot_random_direction.length_squared() < 0.1:
+				bot_random_direction = Vector2.RIGHT.rotated(randf_range(0.0, TAU))
+			bot_random_timer = randf_range(0.35, 1.1)
+		player.bot_enabled = true
+		player.bot_direction = bot_random_direction
+		if randf() < delta * 0.35:
+			_bot_random_activate_artifact()
+		return
 	var pos := player.global_position
 	var danger := Vector2.ZERO
 	var nearest_dist := INF
@@ -1640,7 +1902,8 @@ func _finish_test() -> void:
 		"bosses_killed": bosses_killed,
 		"hp": snappedf(player_hp, 0.1),
 		"level": level,
-		"bot_enabled": bot_enabled
+		"bot_enabled": bot_enabled,
+		"bot_strategy": "random_baseline" if bot_random_mode else ("heuristic" if bot_enabled else "manual")
 	}
 	if not test_result_path.is_empty():
 		var file := FileAccess.open(test_result_path, FileAccess.WRITE)
@@ -1664,6 +1927,7 @@ func _write_bot_report(final_report: bool) -> void:
 		"reported_at": Time.get_datetime_string_from_system(),
 		"final": final_report,
 		"seed": bot_seed,
+		"bot_strategy": "random_baseline" if bot_random_mode else "heuristic",
 		"elapsed_seconds": snappedf(elapsed, 0.1),
 		"wave": wave,
 		"level": level,
@@ -1682,7 +1946,9 @@ func _write_bot_report(final_report: bool) -> void:
 			"avg_fps_5s": snappedf(_perf_avg_fps, 0.1),
 			"min_fps_5s": snappedf(_perf_last_min_fps, 0.1),
 			"avg_frame_ms_5s": snappedf(_perf_avg_frame_ms, 0.1),
-			"max_frame_ms_5s": snappedf(_perf_last_max_frame_ms, 0.1)
+			"max_frame_ms_5s": snappedf(_perf_last_max_frame_ms, 0.1),
+			"enemy_group_ai_avg_ms_5s": snappedf(_enemy_ai_avg_ms, 0.01),
+			"enemy_group_ai_max_ms_5s": snappedf(_enemy_ai_last_max_ms, 0.01)
 		},
 		"damage": damage,
 		"attack_interval": attack_interval,
@@ -1698,6 +1964,7 @@ func _write_bot_report(final_report: bool) -> void:
 		"map": current_map,
 		"weapons_active": player.weapon_nodes.size(),
 		"weapon_types": ["bullet", "pellet", "rail", "orb"],
+		"weapon_ammo": _get_weapon_ammo_state(),
 		"active_event": active_event.event_kind if is_instance_valid(active_event) else "",
 		"world_events_spawned": world_events_spawned,
 		"world_events_resolved": world_events_resolved,
@@ -1709,6 +1976,10 @@ func _write_bot_report(final_report: bool) -> void:
 		"inventory": inventory.duplicate(true),
 		"materials": materials,
 		"adaptive_difficulty": snappedf(adaptive_difficulty, 0.01),
+		"curse_level": _get_curse_level(),
+		"cursed_wave_active": cursed_wave_active,
+		"cursed_boss_pending": cursed_boss_pending,
+		"swarm_wave_active": swarm_wave_active,
 		"active_artifact_cooldown": snappedf(active_artifact_cooldown, 0.1),
 		"selected_active_artifact": selected_active_artifact_id,
 		"active_artifact_cooldowns": active_artifact_cooldowns.duplicate(true),
@@ -1887,6 +2158,9 @@ func _activate_artifact() -> void:
 				return
 			player_hp += heal_amount
 			activated = true
+		"deploy_turret":
+			_deploy_turret(player.global_position + Vector2(0.0, 38.0), 30.0, damage * 3.2 * stacks, 0.36, Color("#e3bd70"), 520.0, false)
+			activated = true
 		"shockwave":
 			var has_target := false
 			var radius_squared := 230.0 * 230.0
@@ -1919,6 +2193,7 @@ func _remove_inventory_item(item_id: String, sell: bool) -> void:
 				player.weapon_nodes.erase(weapon)
 				weapon.queue_free()
 				break
+		player._rearrange_weapons()
 		if sell:
 			materials += 6
 	else:
@@ -1953,7 +2228,12 @@ func _build_shop_pool(category: String = "all") -> Array[Dictionary]:
 			{"id":"weapon_sidearm","title":"Пистолет","description":"Быстрое точное оружие","rarity":"Обычное","cost":10},
 			{"id":"weapon_shotgun","title":"Дробовик","description":"Короткая очередь дроби с высоким уроном","rarity":"Редкое","cost":15},
 			{"id":"weapon_railgun","title":"Рельсотрон","description":"Медленный пробивной энергетический выстрел","rarity":"Эпическое","cost":20},
-			{"id":"weapon_orbital","title":"Эхо-излучатель","description":"Медленный энергетический снаряд по площади","rarity":"Эпическое","cost":18}
+			{"id":"weapon_orbital","title":"Эхо-излучатель","description":"Медленные искривлённые магические снаряды","rarity":"Эпическое","cost":18},
+			{"id":"weapon_flamethrower","title":"Огнемёт","description":"Пять коротких огненных струй с поджиганием","rarity":"Редкое","cost":17},
+			{"id":"weapon_tesla_coil","title":"Катушка Теслы","description":"Электрический разряд перескакивает на соседей","rarity":"Эпическое","cost":21},
+			{"id":"weapon_grenade_launcher","title":"Гранатомёт","description":"Медленные гранаты взрываются по площади","rarity":"Редкое","cost":19},
+			{"id":"weapon_artillery","title":"Полевая артиллерия","description":"Редкие тяжёлые снаряды с большим радиусом взрыва","rarity":"Легендарное","cost":27},
+			{"id":"weapon_boomerang","title":"Возвращатель","description":"Два лезвия пролетают сквозь врагов и возвращаются","rarity":"Эпическое","cost":22}
 		]
 		for weapon_offer in weapon_stock:
 			if int(inventory.get(str(weapon_offer.id), 0)) <= 0:
@@ -1979,7 +2259,7 @@ func _recalculate_artifact_bonuses() -> void:
 	xp_magnet = maxf(0.0, xp_magnet - float(previous.get("magnet", 0.0)))
 	max_hp = maxf(1.0, max_hp - float(previous.get("max_hp", 0.0)))
 	player_hp = minf(player_hp, max_hp)
-	dodge_chance = clampf(dodge_chance - float(previous.get("dodge", 0.0)), 0.0, 0.65)
+	dodge_chance = clampf(dodge_chance - float(previous.get("dodge", 0.0)), 0.0, _get_dodge_cap())
 	armor = clampf(armor - float(previous.get("armor", 0.0)), 0.0, 0.75)
 	regen = maxf(0.0, regen - float(previous.get("regen", 0.0)))
 	var applied := {"harvest": 0.0, "magnet": 0.0, "max_hp": 0.0, "dodge": 0.0, "armor": 0.0, "regen": 0.0, "move_speed": 0.0}
@@ -2023,7 +2303,7 @@ func _recalculate_artifact_bonuses() -> void:
 	xp_magnet += float(applied["magnet"])
 	max_hp = maxf(1.0, max_hp + float(applied["max_hp"]))
 	player_hp = minf(player_hp, max_hp)
-	dodge_chance = clampf(dodge_chance + float(applied["dodge"]), 0.0, 0.65)
+	dodge_chance = clampf(dodge_chance + float(applied["dodge"]), 0.0, _get_dodge_cap())
 	armor = clampf(armor + float(applied["armor"]), 0.0, 0.75)
 	regen += float(applied["regen"])
 	artifact_damage_multiplier += armor_conversion
@@ -2055,6 +2335,18 @@ func _trigger_items(event_name: String, context: Dictionary) -> void:
 				"echo_shot":
 					if volley_index > 0 and volley_index % interval == 0:
 						_spawn_echo_shot(context.get("direction", Vector2.RIGHT), float(stacks))
+				"support_turret":
+					var support_turret_key := "%s:%s" % [str(item_id), action]
+					var support_turret_interval := float(effect.get("interval", 24.0))
+					var support_turret_remaining := float(item_cooldowns.get(support_turret_key, support_turret_interval)) - float(context.get("delta", 0.0))
+					if support_turret_remaining <= 0.0:
+						if get_tree().get_nodes_in_group("support_turret").size() < maxi(1, stacks * 2):
+							var angle := randf() * TAU
+							var offset := Vector2.RIGHT.rotated(angle) * randf_range(42.0, 76.0)
+							_deploy_turret(player.global_position + offset, float(effect.get("duration", 13.0)), float(effect.get("damage", 2.0)) * stacks, float(effect.get("shot_interval", 0.95)), Color("#7db9aa"), 340.0)
+						item_cooldowns[support_turret_key] = support_turret_interval
+					else:
+						item_cooldowns[support_turret_key] = support_turret_remaining
 				"nova", "orbit_strike":
 					var cooldown_key := "%s:%s" % [str(item_id), action]
 					var seconds := float(effect.get("interval", 10.0))
@@ -2076,8 +2368,12 @@ func _trigger_items(event_name: String, context: Dictionary) -> void:
 						materials += int(effect.get("value", 1)) * stacks
 
 
-func _on_projectile_hit(target: Node2D, hit_damage: float, was_critical: bool) -> void:
-	if not was_critical or not is_instance_valid(target):
+func _on_projectile_hit(target: Node2D, hit_damage: float, was_critical: bool, projectile_kind: String = "") -> void:
+	if not is_instance_valid(target):
+		return
+	if projectile_kind == "electric":
+		_chain_lightning(target.global_position, hit_damage * 0.55, 2, 175.0, target)
+	if not was_critical:
 		return
 	_trigger_items("on_crit", {
 		"target": target,
@@ -2095,10 +2391,18 @@ func _spawn_echo_shot(direction: Vector2, strength: float) -> void:
 	projectile.hit_enemy.connect(_on_projectile_hit)
 
 
-func _chain_lightning(origin: Vector2, hit_damage: float, jumps: int, max_range: float) -> void:
+func _on_projectile_explosion(position: Vector2, radius: float, explosion_damage: float) -> void:
+	var impact: Node2D = ImpactEffectScript.new()
+	world.add_child(impact)
+	impact.global_position = position
+	impact.configure(radius, "artillery" if radius > 80.0 else "explosive")
+	_damage_enemies_in_radius(position, radius, explosion_damage)
+
+
+func _chain_lightning(origin: Vector2, hit_damage: float, jumps: int, max_range: float, excluded_target: Node2D = null) -> void:
 	var candidates: Array[Node2D] = []
 	for enemy in enemies.get_children():
-		if is_instance_valid(enemy):
+		if is_instance_valid(enemy) and enemy != excluded_target and not bool(enemy.get("is_dead")):
 			candidates.append(enemy)
 	candidates.sort_custom(func(a: Node2D, b: Node2D) -> bool:
 		return origin.distance_squared_to(a.global_position) < origin.distance_squared_to(b.global_position)
@@ -2176,7 +2480,7 @@ func _show_settings() -> void:
 		settings_panel.queue_free()
 	settings_panel = PanelContainer.new()
 	settings_panel.process_mode = Node.PROCESS_MODE_ALWAYS
-	settings_panel.position = get_viewport_rect().size * 0.5 - Vector2(230, 160)
+	_fit_center_panel(settings_panel, Vector2(460.0, 320.0))
 	settings_panel.custom_minimum_size = Vector2(460, 320)
 	settings_panel.add_theme_stylebox_override("panel", _panel_style(Color("#303b3a"), Color("#84cbb7")))
 	ui_root.add_child(settings_panel)
@@ -2270,7 +2574,8 @@ func _save_run_checkpoint() -> void:
 		"wave_damage_taken": wave_damage_taken,
 		"selected_active_artifact": selected_active_artifact_id,
 		"active_artifact_cooldowns": active_artifact_cooldowns.duplicate(true),
-		"weapon_loadout": player.weapon_nodes.map(func(weapon: Node2D) -> String: return str(weapon.weapon_id))
+		"weapon_loadout": player.weapon_nodes.map(func(weapon: Node2D) -> String: return str(weapon.weapon_id)),
+		"weapon_ammo": _get_weapon_ammo_state()
 	}
 	var config := ConfigFile.new()
 	config.set_value("run", "valid", true)
@@ -2299,7 +2604,7 @@ func _continue_saved_run() -> void:
 	attack_interval = float(state.get("attack_interval", 0.7))
 	xp_magnet = float(state.get("xp_magnet", 170.0))
 	armor = float(state.get("armor", 0.0))
-	dodge_chance = float(state.get("dodge_chance", 0.0))
+	dodge_chance = clampf(float(state.get("dodge_chance", 0.0)), 0.0, _get_dodge_cap())
 	harvest_multiplier = float(state.get("harvest_multiplier", 1.0))
 	lifesteal = float(state.get("lifesteal", 0.0))
 	regen = float(state.get("regen", 0.0))
@@ -2330,6 +2635,12 @@ func _continue_saved_run() -> void:
 	for weapon_id in saved_loadout:
 		player.add_weapon(str(weapon_id))
 		inventory["weapon_" + str(weapon_id)] = 1
+	var saved_ammo: Dictionary = state.get("weapon_ammo", {})
+	for weapon in player.weapon_nodes:
+		var ammo_state: Dictionary = saved_ammo.get(str(weapon.weapon_id), {})
+		if not ammo_state.is_empty():
+			weapon.ammo = clampi(int(ammo_state.get("ammo", weapon.ammo_capacity)), 0, weapon.ammo_capacity)
+			weapon.reload_remaining = maxf(0.0, float(ammo_state.get("reload_remaining", 0.0)))
 	adaptive_difficulty = clampf(float(state.get("adaptive_difficulty", 1.0)), 0.78, 1.65)
 	adaptive_target = clampf(float(state.get("adaptive_target", adaptive_difficulty)), 0.78, 1.65)
 	difficulty_trend = float(state.get("difficulty_trend", 0.0))

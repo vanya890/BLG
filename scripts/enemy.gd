@@ -1,6 +1,7 @@
 extends CharacterBody2D
 
 signal died(world_position: Vector2, xp_value: int)
+signal summon_requested(world_position: Vector2, amount: int)
 
 var target: Node2D
 var health := 3.0
@@ -15,6 +16,14 @@ var is_dead := false
 var hitbox: CollisionShape2D
 var wobble := 0.0
 var stun_time := 0.0
+var steering_direction := Vector2.ZERO
+var has_group_steering := false
+var hit_reaction := 0.0
+var death_time := 0.0
+var burn_damage_per_tick := 0.0
+var burn_remaining := 0.0
+var burn_tick_timer := 0.0
+const DEATH_ANIMATION_DURATION := 0.24
 
 func setup(p_target: Node2D, p_health: float, p_speed: float, p_kind: String = "grunt", p_wave: int = 1) -> void:
 	target = p_target
@@ -48,13 +57,37 @@ func _update_hitbox_size() -> void:
 		"tank": circle.radius = 19.0
 		"runner", "idol_zombie": circle.radius = 13.0
 		"zombie_girl", "nurse": circle.radius = 16.0
+		"summoner": circle.radius = 18.0
 		_: circle.radius = 15.0
 
 func _process(delta: float) -> void:
+	if is_dead:
+		death_time = maxf(0.0, death_time - delta)
+		var progress := 1.0 - death_time / DEATH_ANIMATION_DURATION
+		scale = Vector2.ONE * maxf(0.02, 1.0 - progress * 0.92)
+		rotation += delta * (2.5 if enemy_kind == "boss" else 5.0)
+		modulate.a = 1.0 - progress
+		queue_redraw()
+		if death_time <= 0.0:
+			queue_free()
+		return
+	if burn_remaining > 0.0:
+		burn_remaining = maxf(0.0, burn_remaining - delta)
+		burn_tick_timer -= delta
+		if burn_tick_timer <= 0.0:
+			burn_tick_timer = 0.5
+			take_damage(burn_damage_per_tick)
+		if is_dead:
+			return
 	wobble += delta * (5.0 if enemy_kind == "runner" else 2.5)
+	hit_reaction = maxf(0.0, hit_reaction - delta)
+	var squash := hit_reaction / 0.10
+	scale = Vector2(1.0 + squash * 0.12, 1.0 - squash * 0.10)
 	queue_redraw()
 
 func _physics_process(delta: float) -> void:
+	if is_dead:
+		return
 	attack_clock += delta
 	stun_time = maxf(0.0, stun_time - delta)
 	if stun_time > 0.0:
@@ -63,13 +96,18 @@ func _physics_process(delta: float) -> void:
 	if enemy_kind == "boss" and attack_clock >= 4.2:
 		attack_clock = 0.0
 		charge_time = 0.7
+	elif enemy_kind == "summoner" and attack_clock >= 5.8:
+		attack_clock = 0.0
+		summon_requested.emit(global_position, 2)
 	if is_instance_valid(target):
-		var direction := global_position.direction_to(target.global_position)
+		var direction := steering_direction if has_group_steering else global_position.direction_to(target.global_position)
 		if charge_time > 0.0:
 			charge_time = maxf(0.0, charge_time - delta)
 			velocity = direction * move_speed * 2.25
 		elif enemy_kind == "runner":
 			velocity = direction * move_speed * (1.0 + sin(Time.get_ticks_msec() * 0.008) * 0.12)
+		elif enemy_kind == "summoner":
+			velocity = direction * move_speed * 0.68
 		else:
 			velocity = direction * move_speed
 		move_and_slide()
@@ -77,6 +115,17 @@ func _physics_process(delta: float) -> void:
 	flash_time = maxf(0.0, flash_time - delta)
 	if flash_time != previous_flash_time:
 		queue_redraw()
+
+func apply_burn(damage_per_tick: float, duration: float) -> void:
+	burn_damage_per_tick = maxf(burn_damage_per_tick, damage_per_tick)
+	burn_remaining = maxf(burn_remaining, duration)
+	burn_tick_timer = minf(burn_tick_timer if burn_tick_timer > 0.0 else 0.5, 0.5)
+
+
+func set_group_steering(value: Vector2) -> void:
+	steering_direction = value.normalized()
+	has_group_steering = true
+
 
 func apply_stun(duration: float) -> void:
 	stun_time = maxf(stun_time, duration)
@@ -86,6 +135,7 @@ func take_damage(amount: float) -> void:
 	if is_dead:
 		return
 	health -= amount
+	hit_reaction = 0.10
 	flash_time = 0.12
 	queue_redraw()
 	if health <= 0.0:
@@ -96,7 +146,12 @@ func take_damage(amount: float) -> void:
 		elif enemy_kind == "boss":
 			reward = 15
 		died.emit(global_position, reward)
-		queue_free()
+		death_time = DEATH_ANIMATION_DURATION
+		collision_layer = 0
+		collision_mask = 0
+		if is_instance_valid(hitbox):
+			hitbox.set_deferred("disabled", true)
+		queue_redraw()
 
 func _draw() -> void:
 	var bob := sin(wobble) * (1.5 if enemy_kind != "boss" else 0.8)
@@ -121,6 +176,14 @@ func _draw() -> void:
 		draw_colored_polygon(PackedVector2Array([Vector2(-radius,-radius*0.55+bob), Vector2(-radius*0.5,-radius-4+bob), Vector2(radius*0.65,-radius+bob), Vector2(radius+3,-radius*0.15+bob), Vector2(radius,radius*0.7+bob), Vector2(0,radius+4+bob), Vector2(-radius-3,radius*0.45+bob)]), base.darkened(0.35))
 		draw_colored_polygon(PackedVector2Array([Vector2(-radius+3,-radius*0.5+bob), Vector2(-radius*0.4,-radius+1+bob), Vector2(radius*0.5,-radius*0.75+bob), Vector2(radius-2,-radius*0.1+bob), Vector2(radius*0.6,radius*0.55+bob), Vector2(0,radius-1+bob), Vector2(-radius+1,radius*0.35+bob)]), body)
 		draw_rect(Rect2(Vector2(-5,-5+bob), Vector2(10,10)), Color("#d4c8ad"))
+	elif enemy_kind == "summoner":
+		draw_colored_polygon(PackedVector2Array([Vector2(-18,-8+bob),Vector2(-11,-17+bob),Vector2(3,-19+bob),Vector2(17,-8+bob),Vector2(14,12+bob),Vector2(0,19+bob),Vector2(-16,10+bob)]), Color("#4c526f"))
+		draw_colored_polygon(PackedVector2Array([Vector2(-13,-7+bob),Vector2(-7,-13+bob),Vector2(4,-14+bob),Vector2(12,-5+bob),Vector2(10,9+bob),Vector2(0,14+bob),Vector2(-12,7+bob)]), Color("#9b83b9"))
+		draw_arc(Vector2(0,-19+bob), 9.0, 0.0, TAU, 24, Color("#d5a7ed"), 2.0)
+		var summon_charge := clampf((attack_clock - 4.2) / 1.6, 0.0, 1.0)
+		draw_arc(Vector2(0,-19+bob), 12.0 + summon_charge * 8.0, -PI * 0.5, TAU * summon_charge - PI * 0.5, 24, Color("#e8b6ff", 0.4 + summon_charge * 0.5), 2.0)
+		draw_line(Vector2(8,3+bob),Vector2(23,-16+bob),Color("#d9c6ef"),3.0)
+		draw_circle(Vector2(23,-16+bob),3.0,Color("#f1d58a"))
 	elif enemy_kind == "boss":
 		draw_colored_polygon(PackedVector2Array([Vector2(-24,-12+bob),Vector2(-32,-29+bob),Vector2(-12,-22+bob),Vector2(0,-30+bob),Vector2(13,-22+bob),Vector2(32,-29+bob),Vector2(24,-9+bob),Vector2(28,15+bob),Vector2(0,31+bob),Vector2(-28,15+bob)]), base.darkened(0.38))
 		draw_colored_polygon(PackedVector2Array([Vector2(-22,-12+bob),Vector2(-11,-22+bob),Vector2(0,-17+bob),Vector2(13,-22+bob),Vector2(22,-10+bob),Vector2(20,13+bob),Vector2(0,25+bob),Vector2(-20,13+bob)]), body)
@@ -172,3 +235,10 @@ func _draw() -> void:
 			draw_colored_polygon(PackedVector2Array([Vector2(-12,-25+bob),Vector2(-5,-29+bob),Vector2(0,-25+bob),Vector2(7,-29+bob),Vector2(13,-23+bob),Vector2(6,-21+bob),Vector2(-7,-21+bob)]), Color("#e8a7c7"))
 		draw_line(Vector2(-8,5+bob),Vector2(8,5+bob),Color("#f0d9c6"),1.0)
 		draw_circle(Vector2(0,0+bob),1.2,Color("#d77d55"))
+	if burn_remaining > 0.0:
+		var flame_pulse := 1.0 + sin(wobble * 5.0) * 0.12
+		draw_arc(Vector2(0,0), radius + 5.0 * flame_pulse, -PI * 0.2, PI * 1.2, 24, Color("#ef8953", 0.8), 2.2)
+		draw_circle(Vector2(-radius * 0.65, -radius * 0.55 + bob), 2.5 * flame_pulse, Color("#ffc16f"))
+		draw_circle(Vector2(radius * 0.55, radius * 0.4 + bob), 2.0 * flame_pulse, Color("#e66c49"))
+	if stun_time > 0.0:
+		draw_arc(Vector2.ZERO, radius + 9.0, wobble, wobble + PI * 1.65, 24, Color("#8de8ef", 0.85), 2.0)

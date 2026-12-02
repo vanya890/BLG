@@ -203,3 +203,41 @@
 - Длительный headless bot run до wave 61 PASS (`20261202-143339-9e4eddbe`): 2 079.8 игровых секунд, 5 549 kills, 11 bosses, HP 301/301; effective_regen 7.6 при regen 17.5, enemy_health_scale 30.03, enemy_contact_damage 31.4 до брони, adaptive_difficulty 1.25, stderr пустой. Полученный урон — 0, поэтому проверена стабильность и достижимость 61-й волны, но не полноценное давление столкновений.
 - Полный отчёт: `reports/LONG_RUN_BALANCE_PASS_2026-12-02.md`.
 - Отдельная 60+ волновая проверка новой кривой ещё не выполнена; активную GUI-сессию не останавливали и не считали доказательством новой версии.
+
+
+## Combat, projectile reliability and design tooling — 2026-12-02
+
+- Four weapons now use distinct firing patterns: sidearm single/fan, shotgun seven-pellet cone, railgun piercing line, echo emitter triple curved volley. Projectiles do not home after launch.
+- Projectiles now use swept `CharacterBody2D.move_and_collide` collision instead of relying on Area2D overlap events, preventing high-speed tunnelling during long frames.
+- Weapon recoil, enemy hit squash and enemy death fade/shrink/spin animations added.
+- Dodge caps are character-specific: mechanic 60%, idol 55%, guardian 45%; enforced during upgrades, artifact bonus recalculation and save restore.
+- HUD and common modal panels now recalculate their layout/fit against viewport size changes.
+- Added Design Studio at `tools/design_studio.tscn`; previews items, weapons, enemies and characters, supports scale/rotation/tint/animation pause and PNG + JSON presentation preset export. Instructions: `DESIGN_STUDIO.md`.
+- Validation: combat patterns 11 assertions PASS; design studio preset test PASS; shop/inventory 44 assertions PASS; Godot 4.7.2 editor scan PASS; Design Studio headless launch PASS.
+- Visual PNG export requires graphical renderer; headless export validates JSON preset only. Full GUI/browser aspect-ratio review remains pending.
+- The 15-wave average target for a deliberately random baseline bot is not yet validated. Remaining systems: summoners, collective horde steering, swarm waves, curses, ammunition and deployable turrets.
+- Detailed report: `reports/COMBAT_DESIGN_PASS_2026-12-02.md`.
+
+- Дополнительно добавлены независимые боеприпасы и перезарядка для каждого оружия: пистолет 12 патронов, дробовик 6 зарядов, рельсотрон 4 энергоячейки, эхо-излучатель 8 зарядов. Перезарядка разная; боезапас сохраняется в контрольной точке и пополняется между волнами.
+- Добавлен `scripts/enemy_director.gd`: единый spatial-grid проход агрегирует позиции и направления толпы и раздаёт врагам steering vectors с локальным разделением/выравниванием.
+- Добавлен режим проверки `--bot-random`: случайное движение, случайный выбор улучшений и случайные покупки. Он нужен для калибровки цели средней выживаемости около 15-й волны.
+
+- Арсенал расширен до девяти покупаемых семейств: пистолет, дробовик, рельсотрон, эхо-излучатель, огнемёт, катушка Теслы, гранатомёт, артиллерия и возвращатель. Все установленные образцы работают одновременно.
+- Добавлены новые типы поведения снарядов: огонь с периодическим уроном, электричество с оглушением/цепной дугой, взрыв и артиллерийский разрыв, возвращающиеся метательные лезвия. Плазма, кинетика и магия остаются отдельными типами.
+- Боезапас теперь различается по оружию; дробовик перезаряжается по одному патрону, остальные используют магазинную перезарядку. Боезапас сохраняется и пополняется между волнами.
+- Добавлен враг-призыватель, создающий двух бегунов после телеграфируемого каста.
+- Каждая четвёртая волна, не являющаяся пятой волной босса, превращается в рой с увеличенным количеством более слабых и быстрых врагов. Гарантированный босс каждой пятой волны сохранён.
+- Добавлены проклятые артефакты с повышенными бонусами и шансом усиленных волн/дополнительных боссов.
+- Добавлены активная мощная турель и слабая периодическая турель от пассивного артефакта.
+- Снижена агрессивность раннего масштабирования и контактного урона; выполняется калибровка random-baseline бота для средней выживаемости около 15 волн.
+
+
+## Combat expansion and design tools — validation update
+- Godot 4.7.2 headless editor scan: PASS.
+- `tests/test_combat_patterns.gd`: 42 assertions PASS. Includes weapon patterns, sidearm inaccuracy, high-speed swept hits/misses, rail piercing, fire burn, electric stun/chain, explosive area damage, returning blades, summoner deferred spawn, fifth-wave boss schedule and swarm schedule.
+- `tests/test_shop_inventory.gd`: 52 assertions PASS. Includes active/passive turrets, cursed items, random active-artifact use, stat caps, ammo state and portrait/landscape modal fitting.
+- `tests/test_design_studio.gd`: PASS. Includes preset round-trip, notes, transparent background and all nine weapon previews.
+- Random baseline at 600 simulated seconds: seed 42103 (city) and seed 42104 (random map) both reached wave 18. Two-seed mean = 18.0 waves, above the requested 15-wave benchmark. These are fixed-duration reachability tests, not death-wave averages.
+- Group steering telemetry at wave 18: approximately 0.06 ms average per update over the latest 5-second sample. Headless CPU timing only; not a browser FPS claim.
+- GUI visual QA at phone/tablet/desktop resolutions remains pending; headless tests validate responsive layout math and preset serialization, not final rendered appearance.
+- Final 180-second heuristic bot smoke, seed 42155: PASS, wave 6, 167 kills, 1 boss defeated, HP 100/100, level 7. Group steering at wave 6 measured 0.05 ms average / 0.13 ms maximum per update over the 5-second sample (headless timing only).
