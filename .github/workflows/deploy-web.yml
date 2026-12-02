@@ -31,15 +31,15 @@ jobs:
         run: |
           set -euo pipefail
           release="https://github.com/godotengine/godot/releases/download/4.7.2-stable"
-          curl -fL "$release/Godot_v4.7.2-stable_linux.x86_64.zip" -o /tmp/godot.zip
-          curl -fL "$release/Godot_v4.7.2-stable_export_templates.tpz" -o /tmp/templates.tpz
+          curl -fL "$release/Godot_v4.7.2-stable_linux.x86_64.zip" -o /tmp/Godot_v4.7.2-stable_linux.x86_64.zip
+          curl -fL "$release/Godot_v4.7.2-stable_export_templates.tpz" -o /tmp/Godot_v4.7.2-stable_export_templates.tpz
           curl -fL "$release/SHA512-SUMS.txt" -o /tmp/SHA512-SUMS.txt
           cd /tmp
           sha512sum --ignore-missing -c SHA512-SUMS.txt
-          unzip -q godot.zip
+          unzip -q Godot_v4.7.2-stable_linux.x86_64.zip
           sudo install -m 755 Godot_v4.7.2-stable_linux.x86_64 /usr/local/bin/godot
           mkdir -p "$HOME/.local/share/godot/export_templates/4.7.2.stable"
-          unzip -q -j templates.tpz 'templates/*' -d "$HOME/.local/share/godot/export_templates/4.7.2.stable"
+          unzip -q -j Godot_v4.7.2-stable_export_templates.tpz 'templates/*' -d "$HOME/.local/share/godot/export_templates/4.7.2.stable"
           godot --version
 
       - name: Import and validate project
