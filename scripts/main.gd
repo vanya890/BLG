@@ -114,6 +114,7 @@ var master_volume := 0.8
 var fullscreen_enabled := false
 var _hud_update_accumulator := 0.0
 var _xp_collect_accumulator := 0.0
+var _periodic_item_accumulator := 0.0
 var _perf_sample_elapsed := 0.0
 var _perf_frame_count := 0
 var _perf_frame_time_sum := 0.0
@@ -202,7 +203,11 @@ func _process(delta: float) -> void:
 	if regen > 0.0:
 		player_hp = minf(max_hp, player_hp + regen * delta)
 	periodic_item_clock += delta
-	_trigger_items("periodic", {"delta": delta})
+	_periodic_item_accumulator += delta
+	if _periodic_item_accumulator >= 0.1:
+		var periodic_delta := _periodic_item_accumulator
+		_periodic_item_accumulator = 0.0
+		_trigger_items("periodic", {"delta": periodic_delta})
 	if not item_low_health_used and player_hp <= max_hp * 0.25:
 		_trigger_items("low_health", {})
 	spawn_timer -= delta

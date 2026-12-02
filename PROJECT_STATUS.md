@@ -136,6 +136,7 @@
 - Projectiles no longer request redraw every physics frame because their visual geometry is static; transform updates move the cached drawing.
 - XP orbs own their magnet movement, use squared-distance checks, and refresh bob animation at 12.5 Hz. Removed duplicate movement from the main controller and throttled central pickup checks to 20 Hz. Existing orbs still receive live magnet-radius upgrades.
 - HUD text/progress updates from the main loop are capped at 10 Hz; event-driven UI refreshes remain immediate.
+- Periodic artifact effects are evaluated at 10 Hz with accumulated elapsed time, preserving cooldown timing while avoiding per-frame inventory/effect scans.
 - Explicitly disabled 2D MSAA and screen-space AA for the Compatibility renderer.
 - Added 5-second frame-time telemetry to bot reports: average/minimum FPS, average/maximum frame time, and live entity counts. Headless FPS figures are simulation timing only and must not be interpreted as browser-render FPS.
 - Validation: Godot 4.7.2 editor scan PASS; startup PASS; deterministic first-wave-to-shop bot scenario PASS; 180-second bot-survival scenario PASS (wave 6, 89 kills, 1 boss defeated, 92 HP, no runtime errors).
