@@ -4,7 +4,6 @@ var value := 1
 var target: Node2D
 var elapsed := 0.0
 var magnet_radius := 170.0
-var _redraw_timer := 0.0
 
 func setup(p_target: Node2D, p_magnet_radius: float = 170.0) -> void:
 	target = p_target
@@ -14,10 +13,7 @@ func _process(delta: float) -> void:
 	elapsed += delta
 	if is_instance_valid(target) and global_position.distance_squared_to(target.global_position) < magnet_radius * magnet_radius:
 		global_position = global_position.move_toward(target.global_position, 420.0 * delta)
-	_redraw_timer -= delta
-	if _redraw_timer <= 0.0:
-		queue_redraw()
-		_redraw_timer = 0.08
+	queue_redraw()
 
 func _draw() -> void:
 	var bob := sin(elapsed * 4.0) * 2.0

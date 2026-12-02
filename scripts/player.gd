@@ -3,13 +3,23 @@ extends CharacterBody2D
 @export var move_speed: float = 260.0
 
 var _pulse_time: float = 0.0
-var _redraw_timer := 0.0
 var bot_enabled := false
 var bot_direction := Vector2.ZERO
 var equipment: Dictionary = {}
+var _visible_equipment: Array[String] = []
+var _equipment_overflow := 0
 
 func set_equipment(value: Dictionary) -> void:
 	equipment = value.duplicate(true)
+	var owned: Array[String] = []
+	for key in equipment.keys():
+		if int(equipment[key]) > 0:
+			owned.append(str(key))
+	var start_index := maxi(0, owned.size() - 8)
+	_visible_equipment.clear()
+	for index in range(start_index, owned.size()):
+		_visible_equipment.append(owned[index])
+	_equipment_overflow = start_index
 	queue_redraw()
 
 func _ready() -> void:
@@ -20,9 +30,11 @@ func _ready() -> void:
 	add_child(hitbox)
 	queue_redraw()
 
-func _physics_process(delta: float) -> void:
+func _process(delta: float) -> void:
 	_pulse_time += delta
-	_redraw_timer -= delta
+	queue_redraw()
+
+func _physics_process(_delta: float) -> void:
 	var direction := bot_direction if bot_enabled else Vector2.ZERO
 	if not bot_enabled and (Input.is_key_pressed(KEY_A) or Input.is_key_pressed(KEY_LEFT)):
 		direction.x -= 1.0
@@ -34,9 +46,6 @@ func _physics_process(delta: float) -> void:
 		direction.y += 1.0
 	velocity = direction.normalized() * move_speed
 	move_and_slide()
-	if _redraw_timer <= 0.0:
-		queue_redraw()
-		_redraw_timer = 1.0 / 15.0
 
 func _draw() -> void:
 	var bob := sin(_pulse_time * 4.0) * 1.2
@@ -66,21 +75,15 @@ func _draw() -> void:
 	_draw_equipment()
 	
 func _draw_equipment() -> void:
-	var owned: Array[String] = []
-	for key in equipment.keys():
-		if int(equipment[key]) > 0:
-			owned.append(str(key))
-	var start_index := maxi(0, owned.size() - 8)
-	var shown := mini(8, owned.size())
+	var shown := _visible_equipment.size()
 	for index in range(shown):
-		var item_index := start_index + index
 		var angle := -PI * 0.5 + TAU * float(index) / float(maxi(1, shown))
 		var radius := 39.0 if index % 2 == 0 else 46.0
 		var p := Vector2(cos(angle) * radius, sin(angle) * radius - 3.0)
-		_draw_equipment_piece(owned[item_index], p, 0.72)
-	if owned.size() > 8:
+		_draw_equipment_piece(_visible_equipment[index], p, 0.72)
+	if _equipment_overflow > 0:
 		draw_circle(Vector2(0, -52), 8, Color("#f0c56f"))
-		draw_string(ThemeDB.fallback_font, Vector2(-4, -49), "+%d" % (owned.size() - 8), HORIZONTAL_ALIGNMENT_LEFT, -1, 9, Color("#303b3b"))
+		draw_string(ThemeDB.fallback_font, Vector2(-4, -49), "+%d" % _equipment_overflow, HORIZONTAL_ALIGNMENT_LEFT, -1, 9, Color("#303b3b"))
 
 func _draw_equipment_piece(item_id: String, p: Vector2, s: float) -> void:
 	var dark := Color("#3d4849")

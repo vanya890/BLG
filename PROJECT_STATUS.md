@@ -131,13 +131,20 @@
 
 
 ## Web performance pass (2026-12-02)
-- Reduced static arena geometry from 56×56 (3,136 tiles) to 28×28 (784 tiles), preserving the same world extent. Decorative plates, scrap and bolts are less frequent; circular markings use fewer segments.
-- Player redraws are capped at 15 Hz; enemy redraws at 12.5 Hz. Movement and physics remain on the normal physics tick. Damage flashes still request an immediate redraw.
-- Projectiles no longer request redraw every physics frame because their visual geometry is static; transform updates move the cached drawing.
-- XP orbs own their magnet movement, use squared-distance checks, and refresh bob animation at 12.5 Hz. Removed duplicate movement from the main controller and throttled central pickup checks to 20 Hz. Existing orbs still receive live magnet-radius upgrades.
-- HUD text/progress updates from the main loop are capped at 10 Hz; event-driven UI refreshes remain immediate.
-- Periodic artifact effects are evaluated at 10 Hz with accumulated elapsed time, preserving cooldown timing while avoiding per-frame inventory/effect scans.
-- Explicitly disabled 2D MSAA and screen-space AA for the Compatibility renderer.
-- Added 5-second frame-time telemetry to bot reports: average/minimum FPS, average/maximum frame time, and live entity counts. Headless FPS figures are simulation timing only and must not be interpreted as browser-render FPS.
-- Validation: Godot 4.7.2 editor scan PASS; startup PASS; deterministic first-wave-to-shop bot scenario PASS; 180-second bot-survival scenario PASS (wave 6, 89 kills, 1 boss defeated, 92 HP, no runtime errors).
-- Web/browser performance still needs measurement on actual target devices after the updated Pages deployment; headless tests do not measure GPU rendering or browser compositor performance.
+- Reduced static arena geometry from 56×56 (3,136 tiles) to 28×28 (784 tiles), preserving the same world extent. This earlier change reduces static scene geometry while preserving arena dimensions.
+- Added five-second frame-time telemetry to bot reports: average/minimum FPS, average/maximum frame time, and live entity counts. Headless measurements describe simulation timing only, not browser rendering.
+- The initial pass used redraw and gameplay-update throttles. These were subsequently removed in the render correction below; they are not considered a final optimization strategy.
+- The 180-second survival scenario had passed before the render correction (wave 6, 89 kills, 1 boss defeated, 92 HP, no runtime errors).
+
+
+## Render correction and genuine frame-work optimization (2026-12-02)
+- Removed all artificial redraw limits from the player, enemies and experience orbs. Their visual animation now follows the available render frames; gameplay movement remains in the physics loop.
+- Enabled Godot physics interpolation to smooth rendered transforms between physics ticks without reducing simulation quality.
+- Kept 2D MSAA disabled because Godot 4.7 Compatibility renderer does not support it; setting 2x here would be ineffective. Prefer antialiased variants of supported line/arc/polyline draw calls where visual value justifies their geometry cost.
+- Corrected projectile presentation: each projectile's local geometry is rotated to match its actual travel direction.
+- Cached the player's visible equipment list when inventory changes, instead of rebuilding and filtering the dictionary during every draw.
+- Removed the 20 Hz XP pickup throttle. Pickup checks now run every game frame, use squared distance, and update an orb's magnet radius only when that value changes.
+- Removed the 10 Hz periodic-artifact throttle. Cooldowns receive the actual frame delta on each game update.
+- Removed the HUD update-rate throttle. HUD strings and values are still checked each frame, but Control properties are assigned only when their displayed values actually change.
+- Validation after these changes: Godot 4.7.2 editor scan PASS; startup scenario PASS; 60-second bot survival PASS (wave 2, 30 kills, level 4, 120 HP). The 180-second survival scenario also passed: wave 6, 151 kills, 1 boss defeated, level 7, 92 HP, exit code 0.
+- No real browser FPS claim is made. Web runtime profiling remains necessary to quantify rendering performance on actual browsers and devices.

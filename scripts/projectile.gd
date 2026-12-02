@@ -10,6 +10,7 @@ var is_critical := false
 
 func configure(p_direction: Vector2, p_damage: float, p_is_critical: bool = false) -> void:
 	direction = p_direction.normalized()
+	rotation = direction.angle()
 	damage = p_damage
 	is_critical = p_is_critical
 

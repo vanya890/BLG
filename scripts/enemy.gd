@@ -14,7 +14,6 @@ var charge_time := 0.0
 var is_dead := false
 var hitbox: CollisionShape2D
 var wobble := 0.0
-var _redraw_timer := 0.0
 
 func setup(p_target: Node2D, p_health: float, p_speed: float, p_kind: String = "grunt", p_wave: int = 1) -> void:
 	target = p_target
@@ -49,10 +48,12 @@ func _update_hitbox_size() -> void:
 		"runner": circle.radius = 13.0
 		_: circle.radius = 15.0
 
+func _process(delta: float) -> void:
+	wobble += delta * (5.0 if enemy_kind == "runner" else 2.5)
+	queue_redraw()
+
 func _physics_process(delta: float) -> void:
 	attack_clock += delta
-	wobble += delta * (5.0 if enemy_kind == "runner" else 2.5)
-	_redraw_timer -= delta
 	if enemy_kind == "boss" and attack_clock >= 4.2:
 		attack_clock = 0.0
 		charge_time = 0.7
@@ -66,10 +67,10 @@ func _physics_process(delta: float) -> void:
 		else:
 			velocity = direction * move_speed
 		move_and_slide()
+	var previous_flash_time := flash_time
 	flash_time = maxf(0.0, flash_time - delta)
-	if _redraw_timer <= 0.0:
+	if flash_time != previous_flash_time:
 		queue_redraw()
-		_redraw_timer = 0.08
 
 func take_damage(amount: float) -> void:
 	if is_dead:

@@ -112,9 +112,12 @@ var settings_panel: PanelContainer
 var inventory_strip: HBoxContainer
 var master_volume := 0.8
 var fullscreen_enabled := false
-var _hud_update_accumulator := 0.0
-var _xp_collect_accumulator := 0.0
-var _periodic_item_accumulator := 0.0
+var _hud_last_timer_text := ""
+var _hud_last_wave_text := ""
+var _hud_last_stats_text := ""
+var _hud_last_hp_text := ""
+var _hud_last_xp_text := ""
+var _hud_last_weapon_text := ""
 var _perf_sample_elapsed := 0.0
 var _perf_frame_count := 0
 var _perf_frame_time_sum := 0.0
@@ -203,11 +206,7 @@ func _process(delta: float) -> void:
 	if regen > 0.0:
 		player_hp = minf(max_hp, player_hp + regen * delta)
 	periodic_item_clock += delta
-	_periodic_item_accumulator += delta
-	if _periodic_item_accumulator >= 0.1:
-		var periodic_delta := _periodic_item_accumulator
-		_periodic_item_accumulator = 0.0
-		_trigger_items("periodic", {"delta": periodic_delta})
+	_trigger_items("periodic", {"delta": delta})
 	if not item_low_health_used and player_hp <= max_hp * 0.25:
 		_trigger_items("low_health", {})
 	spawn_timer -= delta
@@ -261,6 +260,7 @@ func _create_world() -> void:
 	camera.name = "Camera2D"
 	camera.position_smoothing_enabled = true
 	camera.position_smoothing_speed = 6.0
+	camera.process_callback = Camera2D.CAMERA2D_PROCESS_PHYSICS
 	player.add_child(camera)
 	camera.make_current()
 
@@ -658,12 +658,9 @@ func _update_contact_damage(delta: float) -> void:
 
 
 func _collect_xp() -> void:
-	_xp_collect_accumulator += get_process_delta_time()
-	if _xp_collect_accumulator < 0.05:
-		return
-	_xp_collect_accumulator = 0.0
 	for orb in orbs.get_children():
-		orb.magnet_radius = xp_magnet
+		if not is_equal_approx(orb.magnet_radius, xp_magnet):
+			orb.magnet_radius = xp_magnet
 		if orb.global_position.distance_squared_to(player.global_position) <= 625.0:
 			xp += orb.value
 			orb.queue_free()
@@ -1252,29 +1249,45 @@ func _show_game_over() -> void:
 	stack.add_child(restart)
 
 
-func _update_hud(force: bool = true) -> void:
+func _update_hud(_force: bool = true) -> void:
 	if not is_instance_valid(timer_label):
 		return
-	if not force:
-		_hud_update_accumulator += get_process_delta_time()
-		if _hud_update_accumulator < 0.1:
-			return
-	_hud_update_accumulator = 0.0
 	var seconds := int(elapsed)
 	var run_clock := "%02d:%02d" % [int(float(seconds) / 60.0), seconds % 60]
+	var timer_text: String
 	if intermission > 0.0:
-		timer_label.text = "ЗАБЕГ %s  •  ПЕРЕДЫШКА %02dс" % [run_clock, int(ceil(intermission))]
+		timer_text = "ЗАБЕГ %s  •  ПЕРЕДЫШКА %02dс" % [run_clock, int(ceil(intermission))]
 	else:
 		var wave_seconds_left := maxi(0, int(ceil(wave_duration - wave_time)))
-		timer_label.text = "ЗАБЕГ %s  •  ВОЛНА %02dс" % [run_clock, wave_seconds_left]
-	wave_label.text = "ВОЛНА  %02d%s" % [wave, "  •  ПЕРЕДЫШКА" if intermission > 0.0 else ""]
-	stats_label.text = "УРОВЕНЬ %d   УБИЙСТВ %d   БОССОВ %d   МАТЕРИАЛЫ %d" % [level, kills, bosses_killed, materials]
-	hp_label.text = "ЗДОРОВЬЕ  %d / %d" % [int(player_hp), int(max_hp)]
-	xp_bar.max_value = xp_to_next
-	xp_bar.value = xp
-	xp_label.text = "ОПЫТ  %d / %d" % [xp, xp_to_next]
+		timer_text = "ЗАБЕГ %s  •  ВОЛНА %02dс" % [run_clock, wave_seconds_left]
+	if timer_text != _hud_last_timer_text:
+		_hud_last_timer_text = timer_text
+		timer_label.text = timer_text
+	var wave_text := "ВОЛНА  %02d%s" % [wave, "  •  ПЕРЕДЫШКА" if intermission > 0.0 else ""]
+	if wave_text != _hud_last_wave_text:
+		_hud_last_wave_text = wave_text
+		wave_label.text = wave_text
+	var stats_text := "УРОВЕНЬ %d   УБИЙСТВ %d   БОССОВ %d   МАТЕРИАЛЫ %d" % [level, kills, bosses_killed, materials]
+	if stats_text != _hud_last_stats_text:
+		_hud_last_stats_text = stats_text
+		stats_label.text = stats_text
+	var hp_text := "ЗДОРОВЬЕ  %d / %d" % [int(player_hp), int(max_hp)]
+	if hp_text != _hud_last_hp_text:
+		_hud_last_hp_text = hp_text
+		hp_label.text = hp_text
+	if not is_equal_approx(xp_bar.max_value, float(xp_to_next)):
+		xp_bar.max_value = xp_to_next
+	if not is_equal_approx(xp_bar.value, float(xp)):
+		xp_bar.value = xp
+	var xp_text := "ОПЫТ  %d / %d" % [xp, xp_to_next]
+	if xp_text != _hud_last_xp_text:
+		_hud_last_xp_text = xp_text
+		xp_label.text = xp_text
 	var modes := ["БАЛАНС", "РАССЕИВАНИЕ", "ТЯЖЁЛЫЙ"]
-	weapon_label.text = "ОРУЖИЕ: %s  [1 / 2 / 3]  •  УРОН %.1f  •  БОТ %s [F6]" % [modes[weapon_mode], damage, "ON" if bot_enabled else "OFF"]
+	var weapon_text := "ОРУЖИЕ: %s  [1 / 2 / 3]  •  УРОН %.1f  •  БОТ %s [F6]" % [modes[weapon_mode], damage, "ON" if bot_enabled else "OFF"]
+	if weapon_text != _hud_last_weapon_text:
+		_hud_last_weapon_text = weapon_text
+		weapon_label.text = weapon_text
 
 
 
