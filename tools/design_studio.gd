@@ -7,7 +7,7 @@ const PlayerScript = preload("res://scripts/player.gd")
 const ItemCatalog = preload("res://scripts/item_catalog.gd")
 
 const EXPORT_DIRECTORY := "user://design_exports"
-const WEAPON_IDS := ["sidearm", "shotgun", "railgun", "orbital", "flamethrower", "tesla_coil", "grenade_launcher", "artillery", "boomerang"]
+const WEAPON_IDS := ["sidearm", "shotgun", "railgun", "orbital", "flamethrower", "tesla_coil", "grenade_launcher", "artillery", "boomerang", "scrap_blade"]
 const ENEMY_IDS := ["grunt", "runner", "tank", "boss", "zombie_girl", "nurse", "idol_zombie", "summoner"]
 const CHARACTER_IDS := ["mechanic", "idol", "guardian"]
 const ITEM_IDS := [
@@ -297,7 +297,7 @@ func _get_design_title(id: String) -> String:
 			return str(item.get("title", id))
 	var names := {
 		"sidearm":"Пистолет", "shotgun":"Дробовик", "railgun":"Рельсотрон", "orbital":"Эхо-излучатель",
-		"flamethrower":"Огнемёт", "tesla_coil":"Катушка Теслы", "grenade_launcher":"Гранатомёт", "artillery":"Полевая артиллерия", "boomerang":"Возвращатель",
+		"flamethrower":"Огнемёт", "tesla_coil":"Катушка Теслы", "grenade_launcher":"Гранатомёт", "artillery":"Полевая артиллерия", "boomerang":"Возвращатель", "scrap_blade":"Самодельный клинок",
 		"grunt":"Обычный заражённый", "runner":"Бегун", "tank":"Танк", "boss":"Босс",
 		"zombie_girl":"Девушка-зомби", "nurse":"Медсестра", "idol_zombie":"Айдол-зомби", "summoner":"Призыватель",
 		"mechanic":"Механик", "idol":"Айдол", "guardian":"Страж",
@@ -327,7 +327,7 @@ func _refresh_preview() -> void:
 			preview_instance = icon
 		"weapon":
 			var weapon: Node2D = WeaponScript.new()
-			weapon.configure(current_design, _get_design_title(current_design), str({"sidearm":"bullet","shotgun":"pellet","railgun":"rail","orbital":"orb","flamethrower":"fire","tesla_coil":"electric","grenade_launcher":"explosive","artillery":"artillery","boomerang":"thrown"}.get(current_design, "bullet")), 1.0, 1.0, 600.0, Color("#d6b36f"))
+			weapon.configure(current_design, _get_design_title(current_design), str({"sidearm":"bullet","shotgun":"pellet","railgun":"rail","orbital":"orb","flamethrower":"fire","tesla_coil":"electric","grenade_launcher":"explosive","artillery":"artillery","boomerang":"thrown","scrap_blade":"melee"}.get(current_design, "bullet")), 1.0, 1.0, 600.0, Color("#d6b36f"), float({"sidearm":720.0,"shotgun":460.0,"railgun":1120.0,"orbital":900.0,"flamethrower":270.0,"tesla_coil":760.0,"grenade_launcher":640.0,"artillery":980.0,"boomerang":360.0,"scrap_blade":94.0}.get(current_design, 720.0)))
 			weapon.position = Vector2(-30, 0)
 			weapon.rotation = -0.18
 			weapon.muzzle_flash = 0.1

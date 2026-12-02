@@ -8,6 +8,7 @@ var fire_interval := 0.8
 var base_fire_interval := 0.8
 var damage_scale := 1.0
 var projectile_speed := 620.0
+var weapon_range := 720.0
 var target: Node2D
 var cooldown := 0.0
 var muzzle_flash := 0.0
@@ -25,7 +26,7 @@ var weapon_tier := 1
 var is_melee := false
 
 
-func configure(id: String, title: String, shot_kind: String, interval: float, power: float, speed: float, tint: Color) -> void:
+func configure(id: String, title: String, shot_kind: String, interval: float, power: float, speed: float, tint: Color, effective_range: float) -> void:
 	weapon_id = id
 	display_name = title
 	projectile_kind = shot_kind
@@ -33,6 +34,7 @@ func configure(id: String, title: String, shot_kind: String, interval: float, po
 	base_fire_interval = interval
 	damage_scale = power
 	projectile_speed = speed
+	weapon_range = maxf(1.0, effective_range)
 	weapon_color = tint
 	is_melee = shot_kind == "melee"
 	weapon_tier = 1

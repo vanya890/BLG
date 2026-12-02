@@ -2,10 +2,11 @@
 
 ## Последний инженерный проход — projectile lifecycle и runtime profiler
 - Spawn projectile теперь инициализирует все параметры до SceneTree, использует `top_level`, корректно принимает явную позицию `Vector2.ZERO`, отклоняет нулевое направление на spawn API и безопасно удаляет возвращающийся снаряд при потере владельца.
+- Каждому из 10 семейств оружия задан отдельный effective range; targeting не выбирает цели за пределами дальности, HUD показывает `R<range>`, Design Studio включает melee preview.
 - Добавлен диагностический контроль скачков траектории.
 - Новый `scripts/runtime_profiler.gd`: 5-секундные окна, hot-scope timing (calls/total/avg/max), script/class instance census, Godot memory/object/physics/render counters и дополнительные live entity counts. Включается для bot/test runs или `PROFILER_ENABLED=1`.
 - Инструментированы EnemyDirector, arsenal targeting/fire, contact damage и projectile spawn. Автоматический профайлинг всех GDScript функций пока не реализован.
-- Godot editor scan PASS; combat 49 assertions PASS; profiler tests PASS; shop 63 assertions PASS; Design Studio PASS. Bot 60s seed 42121: wave 3, 76 kills, level 5, HP 120/120.
+- Godot editor scan PASS; combat 54 assertions PASS; profiler tests PASS; shop 63 assertions PASS; Design Studio PASS (10 weapon families). Bot 60s seed 42122: wave 3, 69 kills, level 5, HP 120/120. Bot 60s seed 42121: wave 3, 76 kills, level 5, HP 120/120.
 - GUI/browser replay projectile families всё ещё требуется; не заявлять окончательное устранение всех визуальных телепортаций до такого теста.
 - Отчёт: `reports/PROJECTILE_PROFILER_PASS_2026-12-02.md`.
 
@@ -249,7 +250,7 @@
 - Godot 4.7.2 headless editor scan: PASS.
 - `tests/test_combat_patterns.gd`: 42 assertions PASS. Includes weapon patterns, sidearm inaccuracy, high-speed swept hits/misses, rail piercing, fire burn, electric stun/chain, explosive area damage, returning blades, summoner deferred spawn, fifth-wave boss schedule and swarm schedule.
 - `tests/test_shop_inventory.gd`: 52 assertions PASS. Includes active/passive turrets, cursed items, random active-artifact use, stat caps, ammo state and portrait/landscape modal fitting.
-- `tests/test_design_studio.gd`: PASS. Includes preset round-trip, notes, transparent background and all nine weapon previews.
+- `tests/test_design_studio.gd`: PASS. Includes preset round-trip, notes, transparent background and all ten weapon previews, including melee.
 - Random baseline at 600 simulated seconds: seed 42103 (city) and seed 42104 (random map) both reached wave 18. Two-seed mean = 18.0 waves, above the requested 15-wave benchmark. These are fixed-duration reachability tests, not death-wave averages.
 - Group steering telemetry at wave 18: approximately 0.06 ms average per update over the latest 5-second sample. Headless CPU timing only; not a browser FPS claim.
 - GUI visual QA at phone/tablet/desktop resolutions remains pending; headless tests validate responsive layout math and preset serialization, not final rendered appearance.

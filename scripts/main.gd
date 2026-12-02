@@ -909,9 +909,9 @@ func _add_dodge_chance(amount: float) -> void:
 	dodge_chance = clampf(dodge_chance + amount, 0.0, _get_dodge_cap())
 
 
-func _get_nearest_enemy() -> Node2D:
+func _get_nearest_enemy(max_range: float = INF) -> Node2D:
 	var nearest: Node2D
-	var nearest_distance := INF
+	var nearest_distance := max_range * max_range
 	for enemy in enemies.get_children():
 		if not is_instance_valid(enemy) or enemy.is_queued_for_deletion() or bool(enemy.get("is_dead")):
 			continue
@@ -930,8 +930,11 @@ func _update_arsenal(delta: float) -> void:
 		return
 	var base_damage := damage * (1.0 + artifact_damage_multiplier)
 	for weapon in player.weapon_nodes:
-		weapon.update_target(nearest)
+		var weapon_target := _get_nearest_enemy(float(weapon.weapon_range))
+		weapon.update_target(weapon_target)
 		weapon.fire_interval = maxf(0.16, weapon.base_fire_interval * (attack_interval / 0.7) / maxf(0.25, 1.0 + artifact_attack_speed_multiplier))
+		if not is_instance_valid(weapon_target):
+			continue
 		if weapon.tick(delta):
 			var muzzle_position: Vector2 = weapon.get_muzzle_position()
 			var direction: Vector2 = player.global_position.direction_to(nearest.global_position)
@@ -946,15 +949,16 @@ func _update_arsenal(delta: float) -> void:
 					_spawn_projectile(shot_direction, weapon.projectile_kind, shot_damage, muzzle_position, shot_speed, int(shot.get("pierce", 0)), float(shot.get("curve_rate", 0.0)))
 			_trigger_items("on_volley", {"direction": direction, "weapon": weapon.weapon_id})
 	if drone_level > 0:
+		var drone_target := _get_nearest_enemy(720.0)
 		attack_timer -= delta
-		if attack_timer <= 0.0:
-			_spawn_projectile(player.global_position.direction_to(nearest.global_position), "bullet", base_damage * 0.45, player.global_position, 720.0)
+		if attack_timer <= 0.0 and is_instance_valid(drone_target):
+			_spawn_projectile(player.global_position.direction_to(drone_target.global_position), "bullet", base_damage * 0.45, player.global_position, 720.0)
 			attack_timer = maxf(0.2, 0.7 / float(drone_level))
 
 
 func _perform_melee_attack(weapon: Node2D, direction: Vector2, base_damage: float) -> void:
 	var hit_count := 0
-	var attack_range := 94.0 + float(weapon.weapon_tier - 1) * 8.0
+	var attack_range := float(weapon.weapon_range) + float(weapon.weapon_tier - 1) * 8.0
 	var half_arc := 0.92
 	for enemy in enemies.get_children():
 		if not is_instance_valid(enemy) or bool(enemy.get("is_dead")):
@@ -1889,7 +1893,7 @@ func _update_hud(_force: bool = true) -> void:
 	for weapon in player.weapon_nodes:
 		var reload_mark := "↻" if float(weapon.reload_remaining) > 0.0 else ""
 		var ammo_value := "∞" if bool(weapon.get("is_melee")) else "%d/%d" % [int(weapon.ammo), int(weapon.ammo_capacity)]
-		var ammo_text := "%s T%d %s%s" % [str(short_weapon_names.get(str(weapon.weapon_id), weapon.weapon_id)), int(weapon.weapon_tier), ammo_value, reload_mark]
+		var ammo_text := "%s T%d R%.0f %s%s" % [str(short_weapon_names.get(str(weapon.weapon_id), weapon.weapon_id)), int(weapon.weapon_tier), float(weapon.weapon_range), ammo_value, reload_mark]
 		ammo_summary += ("  ·  " if not ammo_summary.is_empty() else "") + ammo_text
 	var weapon_text := "АРСЕНАЛ: %d  •  УРОН %.1f  •  БОТ %s [F6]\nБОЕЗАПАС: %s" % [player.weapon_nodes.size(), damage, "ON" if bot_enabled else "OFF", ammo_summary]
 	if weapon_text != _hud_last_weapon_text:

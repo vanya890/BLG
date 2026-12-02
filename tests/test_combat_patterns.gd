@@ -46,6 +46,8 @@ func _run() -> void:
 	var railgun = _find_weapon(game, "railgun")
 	var orbital = _find_weapon(game, "orbital")
 	_check(is_instance_valid(sidearm) and sidearm.build_volley(Vector2.RIGHT, 1).size() == 1, "sidearm fires a single shot")
+	_check(is_equal_approx(sidearm.weapon_range, 720.0) and is_equal_approx(shotgun.weapon_range, 460.0), "sidearm and shotgun expose distinct effective ranges")
+	_check(is_equal_approx(railgun.weapon_range, 1120.0) and is_equal_approx(orbital.weapon_range, 900.0), "long-range weapon families expose their configured ranges")
 	var visible_spread := false
 	for shot_index in range(12):
 		var sampled_shot: Dictionary = sidearm.build_volley(Vector2.RIGHT, 1)[0]
@@ -241,6 +243,17 @@ func _run() -> void:
 	var health_before_miss := enemy.health
 	await physics_frame
 	_check(is_equal_approx(enemy.health, health_before_miss), "projectile does not auto-hit a target outside its path")
+
+	for remaining_enemy in game.enemies.get_children():
+		remaining_enemy.queue_free()
+	await process_frame
+	var range_target := EnemyScript.new()
+	game.enemies.add_child(range_target)
+	range_target.setup(game.player, 100.0, 0.0, "grunt", 1)
+	range_target.global_position = Vector2(500.0, 0.0)
+	_check(not is_instance_valid(game._get_nearest_enemy(460.0)), "weapon targeting rejects enemies outside the selected weapon range")
+	_check(game._get_nearest_enemy(720.0) == range_target, "weapon targeting accepts enemies inside the selected weapon range")
+	_check(is_equal_approx(scrap_blade.weapon_range, 94.0), "melee weapon range is explicit and can scale with tier")
 
 	game.get_tree().paused = false
 	game.queue_free()
