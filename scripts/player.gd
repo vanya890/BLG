@@ -56,15 +56,15 @@ func _create_weapons() -> void:
 func add_weapon(weapon_id: String) -> bool:
 	var configs := {
 		"sidearm": ["Пистолет", "bullet", 0.48, 2.8, 720.0, Color("#d6b36f"), 720.0],
-		"shotgun": ["Дробовик", "pellet", 1.65, 1.8, 490.0, Color("#d88a68"), 460.0],
-		"railgun": ["Рельсотрон", "rail", 2.45, 3.2, 980.0, Color("#8bd5df"), 1120.0],
-		"orbital": ["Эхо-излучатель", "orb", 1.95, 1.35, 560.0, Color("#ae9bd4"), 900.0],
+		"shotgun": ["Дробовик", "pellet", 1.35, 1.8, 490.0, Color("#d88a68"), 460.0],
+		"railgun": ["Рельсотрон", "rail", 1.85, 4.0, 1050.0, Color("#8bd5df"), 1120.0],
+		"orbital": ["Эхо-излучатель", "orb", 1.25, 1.35, 600.0, Color("#ae9bd4"), 900.0],
 		"flamethrower": ["Огнемёт", "fire", 0.95, 0.95, 420.0, Color("#e88c58"), 270.0],
-		"tesla_coil": ["Катушка Теслы", "electric", 1.45, 1.7, 860.0, Color("#78d8e5"), 760.0],
+		"tesla_coil": ["Катушка Теслы", "electric", 1.15, 2.1, 900.0, Color("#78d8e5"), 760.0],
 		"grenade_launcher": ["Гранатомёт", "explosive", 2.4, 2.6, 390.0, Color("#b5a16e"), 640.0],
 		"artillery": ["Полевая артиллерия", "artillery", 3.2, 3.8, 320.0, Color("#9b8872"), 980.0],
 		"boomerang": ["Возвращатель", "thrown", 1.7, 1.4, 500.0, Color("#88c7a6"), 360.0],
-		"scrap_blade": ["Самодельный клинок", "melee", 0.62, 1.55, 0.0, Color("#e5bd78"), 94.0]
+		"scrap_blade": ["Самодельный клинок", "melee", 0.50, 2.0, 0.0, Color("#e5bd78"), 130.0]
 	}
 	if not configs.has(weapon_id):
 		return false

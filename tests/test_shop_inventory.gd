@@ -142,6 +142,26 @@ func _run() -> void:
 	game.materials = 100
 	game._open_shop(0)
 	_check(game.shop_tab_buttons.size() == 5, "shop exposes three category tabs")
+	_check(not game.shop_free_reroll_used and game.shop_reroll_button.text == "ОБНОВИТЬ БЕСПЛАТНО", "each shop visit starts with one free reroll")
+	game._select_shop_category("artifact_passive")
+	var pinned_test_offer: Dictionary = game.shop_offers[1]
+	var pinned_test_id := str(pinned_test_offer.id)
+	game._toggle_shop_pin("artifact_passive", 1)
+	var second_pinned_id := str(game.shop_offers[0].id)
+	game._toggle_shop_pin("artifact_passive", 0)
+	var pinned_regenerated := game._generate_shop_offers("artifact_passive")
+	_check(pinned_regenerated.size() == 3 and str(pinned_regenerated[1].id) == pinned_test_id and str(pinned_regenerated[0].id) == second_pinned_id, "multiple pinned offers remain in their original slots while other offers are regenerated")
+	var materials_before_free_reroll := game.materials
+	game._reroll_shop()
+	_check(game.materials == materials_before_free_reroll and game.shop_free_reroll_used, "first shop reroll is free")
+	var materials_before_paid_reroll := game.materials
+	game._reroll_shop()
+	_check(game.materials == materials_before_paid_reroll - 3, "second shop reroll charges the configured material cost")
+	_check(str(game.shop_offers[1].id) == pinned_test_id and str(game.shop_offers[0].id) == second_pinned_id, "multiple pinned offers survive both free and paid rerolls")
+	game._toggle_shop_pin("artifact_passive", 1)
+	_check(game.shop_pinned_offers.has("artifact_passive") and not game._is_shop_offer_pinned("artifact_passive", 1), "one pinned offer can be unpinned without releasing other pins")
+	game._toggle_shop_pin("artifact_passive", 0)
+	_check(not game.shop_pinned_offers.has("artifact_passive"), "all pins are released when each pinned offer is unpinned")
 	_check(game.shop_offer_groups.has("weapon") and game.shop_offer_groups.has("upgrade") and game.shop_offer_groups.has("artifact_passive") and game.shop_offer_groups.has("artifact_active") and game.shop_offer_groups.has("artifact_unique"), "shop builds weapon, upgrade and artifact pools")
 
 	game.shop_offer_groups["weapon"] = [{
@@ -162,6 +182,16 @@ func _run() -> void:
 		if bool(owned_weapon.get("is_melee")):
 			melee_count += 1
 	_check(melee_count == 1, "melee weapon can be acquired independently from ranged weapons")
+	game.inventory["rangefinder_array"] = 2
+	game.inventory["compact_barrel"] = 1
+	game.inventory["deadeye_lens"] = 1
+	game.inventory["oversized_payload"] = 1
+	game.inventory["needle_core"] = 1
+	game._recalculate_artifact_bonuses()
+	_check(is_equal_approx(game.artifact_weapon_range_multiplier, 0.18), "range bonuses and range penalties combine additively")
+	_check(is_equal_approx(game.artifact_crit_damage_multiplier, 0.25), "critical damage item modifies critical damage independently")
+	_check(is_equal_approx(game.artifact_projectile_size_multiplier, 0.15) and game.artifact_pierce_bonus == 1, "projectile size and pierce items update their dedicated weapon stats")
+	_check(is_equal_approx(game.artifact_explosion_radius_multiplier, 0.12), "explosion radius item updates area scaling")
 	_check(bool(game.shop_offers[0].bought), "purchased shop card is marked as bought")
 
 	game.shop_offer_groups["upgrade"] = [{
@@ -233,6 +263,15 @@ func _run() -> void:
 	game.difficulty_trend = 0.0
 	game._update_adaptive_difficulty()
 	_check(game.adaptive_target < strong_target and game.adaptive_difficulty < strong_difficulty, "weak wave lowers adaptive threat")
+	game.adaptive_difficulty = 1.0
+	game.wave = 20
+	var wave_20_health_scale := game._get_enemy_health_scale()
+	game.wave = 30
+	var wave_30_health_scale := game._get_enemy_health_scale()
+	game.wave = 40
+	var wave_40_health_scale := game._get_enemy_health_scale()
+	_check(wave_30_health_scale > wave_20_health_scale * 2.0, "enemy health switches to a clearly geometric growth curve after wave twenty")
+	_check(wave_40_health_scale > wave_30_health_scale * 1.6, "late-wave geometric pressure continues compounding beyond wave thirty")
 
 	# Long-run scaling: stacked healing has diminishing returns, while enemy pressure
 	# continues to increase after the early/mid-game.

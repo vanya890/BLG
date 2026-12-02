@@ -181,3 +181,13 @@
 - Design Studio: открыть res://tools/design_studio.tscn и запустить F6. Поддерживаются предметы, оружие, враги и персонажи; масштаб, поворот, оттенок, пауза анимации, прозрачный PNG и JSON preset.
 - Автотесты: tests/test_combat_patterns.gd — 42 assertions PASS; tests/test_shop_inventory.gd — 52 assertions PASS; tests/test_design_studio.gd — preset round-trip PASS, включая девять семейств оружия, прозрачный фон и заметки ревью.
 - Визуальный экспорт PNG и реальная проверка UI на узких экранах требуют GUI-рендерера. Headless-проверки не являются доказательством визуального качества.
+
+
+## Параллельное сравнение оружия
+Для изолированного баланса использовать отдельный harness `scripts/weapon_benchmark.ps1`, а не запускать несколько `test_runner.ps1` с общей блокировкой:
+
+```powershell
+.\scripts\weapon_benchmark.ps1 -DurationSeconds 90 -Tier 1 -SeedCount 3 -Seed 42130 -Parallelism 3
+```
+
+Harness запускает отдельные процессы для каждого из десяти семейств, ограничивает число параллельных workers, задаёт одинаковые seeds и отдельные каталоги телеметрии. В режиме benchmark бот не покупает другое оружие и пассивные предметы; стандартный heuristic level-up остаётся включён. Сводка `comparison.csv` и JSON создаётся в `reports/weapon_benchmarks/<timestamp>/`. Параллельные запуски обычного `test_runner.ps1` по-прежнему намеренно запрещены его общей блокировкой.

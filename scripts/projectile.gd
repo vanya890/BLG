@@ -10,6 +10,9 @@ var life := 2.0
 var is_critical := false
 var projectile_kind := "bullet"
 var pierce_remaining := 0
+var projectile_size_scale := 1.0
+var explosion_radius_scale := 1.0
+var critical_tier := 0
 var curve_rate := 0.0
 var traveled_distance := 0.0
 var max_distance := 1800.0
@@ -29,7 +32,7 @@ func configure(p_direction: Vector2, p_damage: float, p_is_critical: bool = fals
 	rotation = direction.angle()
 	damage = p_damage
 	is_critical = p_is_critical
-	pierce_remaining = maxi(0, p_pierce)
+	pierce_remaining = p_pierce
 	curve_rate = p_curve_rate
 	spawn_initialized = true
 	spawn_position = global_position
@@ -90,7 +93,7 @@ func _ready() -> void:
 	var hitbox := CollisionShape2D.new()
 	hitbox.name = "ProjectileHitbox"
 	var circle := CircleShape2D.new()
-	circle.radius = 3.0
+	circle.radius = 7.0 if projectile_kind == "rail" else (4.5 if projectile_kind == "orb" else 3.0)
 	hitbox.shape = circle
 	add_child(hitbox)
 
@@ -131,7 +134,7 @@ func _physics_process(delta: float) -> void:
 			var enemy := collider as Node2D
 			hit_enemy.emit(enemy, damage, is_critical, projectile_kind)
 			if projectile_kind == "explosive" or projectile_kind == "artillery":
-				var blast_radius := 92.0 if projectile_kind == "artillery" else 68.0
+				var blast_radius := (92.0 if projectile_kind == "artillery" else 68.0) * explosion_radius_scale
 				explosion_requested.emit(enemy.global_position, blast_radius, damage)
 			else:
 				enemy.take_damage(damage)
@@ -139,10 +142,11 @@ func _physics_process(delta: float) -> void:
 					enemy.apply_burn(damage * 0.28, 1.6)
 				elif projectile_kind == "electric" and enemy.has_method("apply_stun"):
 					enemy.apply_stun(0.28)
-			if pierce_remaining <= 0:
+			if pierce_remaining == 0:
 				queue_free()
 				return
-			pierce_remaining -= 1
+			if pierce_remaining > 0:
+				pierce_remaining -= 1
 			if collider is PhysicsBody2D:
 				add_collision_exception_with(collider as PhysicsBody2D)
 		var travelled := collision.get_travel().length()
@@ -162,7 +166,7 @@ func _physics_process(delta: float) -> void:
 
 
 func _draw() -> void:
-	var tint := Color("#f2c66d") if is_critical else Color("#7ad6c2")
+	var tint := Color("#fff0a3") if critical_tier >= 2 else (Color("#f2c66d") if is_critical else Color("#7ad6c2"))
 	match projectile_kind:
 		"pellet":
 			draw_circle(Vector2.ZERO, 4.5, Color("#d98a68"))

@@ -20,10 +20,19 @@ var ammo_type := "rounds"
 var ammo_capacity := 12
 var ammo := 12
 var reload_duration := 1.0
+var base_reload_duration := 1.0
+var base_ammo_capacity := 12
 var reload_remaining := 0.0
 var reload_shell_by_shell := false
 var weapon_tier := 1
 var is_melee := false
+var base_damage_scale := 1.0
+var base_weapon_range := 720.0
+var base_projectile_speed := 620.0
+var base_fire_interval_value := 0.8
+var projectile_size_scale := 1.0
+var explosion_radius_scale := 1.0
+var tier_pierce_bonus := 0
 
 
 func configure(id: String, title: String, shot_kind: String, interval: float, power: float, speed: float, tint: Color, effective_range: float) -> void:
@@ -33,8 +42,12 @@ func configure(id: String, title: String, shot_kind: String, interval: float, po
 	fire_interval = interval
 	base_fire_interval = interval
 	damage_scale = power
+	base_damage_scale = power
 	projectile_speed = speed
+	base_projectile_speed = speed
 	weapon_range = maxf(1.0, effective_range)
+	base_weapon_range = weapon_range
+	base_fire_interval_value = interval
 	weapon_color = tint
 	is_melee = shot_kind == "melee"
 	weapon_tier = 1
@@ -89,6 +102,8 @@ func configure(id: String, title: String, shot_kind: String, interval: float, po
 			ammo_type = "light rounds"
 			ammo_capacity = 12
 			reload_duration = 1.05
+	base_ammo_capacity = ammo_capacity
+	base_reload_duration = reload_duration
 	ammo = ammo_capacity
 	reload_remaining = 0.0
 
@@ -141,14 +156,16 @@ func build_volley(base_direction: Vector2, extra_shots: int = 1) -> Array[Dictio
 	var aim_angle := base_direction.angle()
 	match weapon_id:
 		"shotgun":
-			const PELLET_COUNT := 7
-			for index in range(PELLET_COUNT):
-				var t := float(index) / float(PELLET_COUNT - 1) - 0.5
+			var pellet_count := 7 + (weapon_tier - 1) * 2
+			for index in range(pellet_count):
+				var t := float(index) / float(maxi(1, pellet_count - 1)) - 0.5
 				shots.append({
 					"direction": Vector2.RIGHT.rotated(aim_angle + t * 0.72 + randf_range(-0.025, 0.025)),
-					"damage_scale": 0.34,
+					"damage_scale": 0.40,
 					"speed_scale": randf_range(0.91, 1.04),
-					"pierce": 0,
+					"pierce": tier_pierce_bonus,
+					"size_scale": projectile_size_scale,
+					"explosion_scale": explosion_radius_scale,
 					"curve_rate": 0.0
 				})
 		"railgun":
@@ -156,32 +173,44 @@ func build_volley(base_direction: Vector2, extra_shots: int = 1) -> Array[Dictio
 				"direction": Vector2.RIGHT.rotated(aim_angle + randf_range(-0.012, 0.012)),
 				"damage_scale": 1.0,
 				"speed_scale": 1.0,
-				"pierce": 2,
+				"pierce": -1,
+				"size_scale": projectile_size_scale * 1.25,
+				"explosion_scale": explosion_radius_scale,
 				"curve_rate": 0.0
 			})
 		"flamethrower":
-			for index in range(5):
-				var t := float(index) / 4.0 - 0.5
-				shots.append({"direction": Vector2.RIGHT.rotated(aim_angle + t * 0.48 + randf_range(-0.035, 0.035)), "damage_scale": 0.42, "speed_scale": 0.76, "pierce": 0, "curve_rate": randf_range(-0.25, 0.25)})
+			var flame_count := 5 + (weapon_tier - 1)
+			for index in range(flame_count):
+				var t := float(index) / float(maxi(1, flame_count - 1)) - 0.5
+				shots.append({"direction": Vector2.RIGHT.rotated(aim_angle + t * 0.48 + randf_range(-0.035, 0.035)), "damage_scale": 0.55, "speed_scale": 0.82, "pierce": tier_pierce_bonus, "size_scale": projectile_size_scale, "explosion_scale": explosion_radius_scale, "curve_rate": randf_range(-0.25, 0.25)})
 		"tesla_coil":
 			shots.append({"direction": Vector2.RIGHT.rotated(aim_angle + randf_range(-0.025, 0.025)), "damage_scale": 0.9, "speed_scale": 1.2, "pierce": 0, "curve_rate": 0.0})
 		"grenade_launcher":
-			shots.append({"direction": Vector2.RIGHT.rotated(aim_angle + randf_range(-0.045, 0.045)), "damage_scale": 2.2, "speed_scale": 0.62, "pierce": 0, "curve_rate": 0.48})
+			var grenade_count := 1 + int(floor(float(weapon_tier - 1) / 2.0))
+			for index in range(grenade_count):
+				var centered := float(index) - float(grenade_count - 1) * 0.5
+				shots.append({"direction": Vector2.RIGHT.rotated(aim_angle + centered * 0.12 + randf_range(-0.025, 0.025)), "damage_scale": 2.2 / float(grenade_count), "speed_scale": 0.62, "pierce": tier_pierce_bonus, "explosion_scale": explosion_radius_scale, "size_scale": projectile_size_scale, "curve_rate": 0.48 + centered * 0.05})
 		"artillery":
-			shots.append({"direction": Vector2.RIGHT.rotated(aim_angle + randf_range(-0.018, 0.018)), "damage_scale": 3.0, "speed_scale": 0.52, "pierce": 0, "curve_rate": 0.22})
+			var shell_count := 1 + int(floor(float(weapon_tier - 1) / 2.0))
+			for index in range(shell_count):
+				var centered := float(index) - float(shell_count - 1) * 0.5
+				shots.append({"direction": Vector2.RIGHT.rotated(aim_angle + centered * 0.08 + randf_range(-0.012, 0.012)), "damage_scale": 3.0 / float(shell_count), "speed_scale": 0.52, "pierce": tier_pierce_bonus, "explosion_scale": explosion_radius_scale, "size_scale": projectile_size_scale * 1.1, "curve_rate": 0.22 + centered * 0.03})
 		"boomerang":
-			for index in range(2):
-				var side := -1.0 if index == 0 else 1.0
-				shots.append({"direction": Vector2.RIGHT.rotated(aim_angle + side * 0.16), "damage_scale": 0.72, "speed_scale": 0.92, "pierce": 1, "curve_rate": side * 1.0})
+			var blade_count := 2 + weapon_tier
+			for index in range(blade_count):
+				var side := -1.0 if index % 2 == 0 else 1.0
+				var centered := float(index) - float(blade_count - 1) * 0.5
+				shots.append({"direction": Vector2.RIGHT.rotated(aim_angle + centered * 0.16), "damage_scale": 0.85 / maxf(1.0, float(weapon_tier) * 0.40), "speed_scale": 0.92, "pierce": 1 + tier_pierce_bonus, "size_scale": projectile_size_scale, "curve_rate": side * (0.18 + absf(centered) * 0.025)})
 		"orbital":
-			for index in range(3):
-				var t := float(index) - 1.0
+			var orb_count := 5 + (weapon_tier - 1)
+			for index in range(orb_count):
+				var t := float(index) - float(orb_count - 1) * 0.5
 				shots.append({
-					"direction": Vector2.RIGHT.rotated(aim_angle + t * 0.24 + randf_range(-0.035, 0.035)),
-					"damage_scale": 0.52,
-					"speed_scale": 0.82,
+					"direction": Vector2.RIGHT.rotated(aim_angle + t * 0.14 + randf_range(-0.025, 0.025)),
+					"damage_scale": 0.70,
+					"speed_scale": 1.0,
 					"pierce": 0,
-					"curve_rate": 1.25 * (1.0 if index % 2 == 0 else -1.0)
+					"curve_rate": 0.14 * (1.0 if index % 2 == 0 else -1.0)
 				})
 		_:
 			var count := maxi(1, extra_shots)
@@ -206,12 +235,21 @@ func refill_ammo() -> void:
 
 func set_tier(value: int) -> void:
 	weapon_tier = clampi(value, 1, 5)
-	damage_scale *= pow(1.55, float(weapon_tier - 1))
-	base_fire_interval *= pow(0.94, float(weapon_tier - 1))
+	var tier_steps := float(weapon_tier - 1)
+	# Rebuild from immutable base values: loading or reapplying a tier never compounds bonuses.
+	damage_scale = base_damage_scale * pow(1.48, tier_steps)
+	base_fire_interval = base_fire_interval_value * pow(0.91, tier_steps)
 	fire_interval = base_fire_interval
-	ammo_capacity = 0 if is_melee else mini(24, ammo_capacity + (weapon_tier - 1) * 2)
+	projectile_speed = base_projectile_speed * (1.0 + tier_steps * 0.075)
+	weapon_range = base_weapon_range * (1.0 + tier_steps * 0.045)
+	projectile_size_scale = 1.0 + tier_steps * 0.16
+	explosion_radius_scale = 1.0 + tier_steps * 0.22
+	tier_pierce_bonus = 0 if weapon_id == "railgun" else int(floor(tier_steps / 2.0))
 	if not is_melee:
+		ammo_capacity = mini(30, base_ammo_capacity + int(tier_steps) * 2)
+		reload_duration = maxf(0.45, base_reload_duration * pow(0.94, tier_steps))
 		ammo = ammo_capacity
+	scale = Vector2.ONE * (1.0 + tier_steps * 0.055)
 	queue_redraw()
 
 

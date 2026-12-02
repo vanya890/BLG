@@ -57,13 +57,24 @@ func _run() -> void:
 	_check(visible_spread, "sidearm shots have real angular inaccuracy instead of guaranteed hits")
 	_check(is_instance_valid(shotgun) and shotgun.build_volley(Vector2.RIGHT).size() == 7, "shotgun fires a seven-pellet fan")
 	var rail_shots: Array = railgun.build_volley(Vector2.RIGHT)
-	_check(rail_shots.size() == 1 and int(rail_shots[0].pierce) == 2, "railgun fires a piercing straight shot")
+	_check(rail_shots.size() == 1 and int(rail_shots[0].pierce) == -1, "railgun fires a straight shot with unlimited pierce")
+	var rail_damage_t1: float = railgun.damage_scale
+	var rail_interval_t1: float = railgun.base_fire_interval
+	railgun.set_tier(5)
+	_check(railgun.damage_scale > rail_damage_t1 * 4.0 and railgun.base_fire_interval < rail_interval_t1 * 0.75, "tier five dramatically increases railgun damage and firing cadence")
+	_check(railgun.projectile_size_scale > 1.5 and railgun.projectile_speed > 1200.0 and railgun.weapon_range > 1300.0, "high railgun tiers improve projectile scale, speed and range")
+	railgun.set_tier(2)
+	_check(is_equal_approx(railgun.damage_scale, railgun.base_damage_scale * 1.48), "reapplying a lower tier recalculates from base stats without compounding")
+	railgun.set_tier(1)
+	shotgun.set_tier(5)
+	_check(shotgun.build_volley(Vector2.RIGHT).size() == 15, "tier five shotgun fires a much wider fifteen-pellet volley")
+	shotgun.set_tier(1)
 	var orbital_shots: Array = orbital.build_volley(Vector2.RIGHT)
 	var orbital_curves := 0
 	for shot in orbital_shots:
 		if absf(float(shot.curve_rate)) > 0.1:
 			orbital_curves += 1
-	_check(orbital_shots.size() == 3 and orbital_curves == 3, "orbital emitter fires three curved projectiles")
+	_check(orbital_shots.size() == 5 and orbital_curves == 5, "orbital emitter fires a five-orb curved volley")
 	for weapon_id in ["flamethrower", "tesla_coil", "grenade_launcher", "artillery", "boomerang", "scrap_blade"]:
 		_check(game.player.add_weapon(weapon_id), "%s can be installed without replacing other weapons" % weapon_id)
 	var flame = _find_weapon(game, "flamethrower")
@@ -73,10 +84,16 @@ func _run() -> void:
 	var boomerang = _find_weapon(game, "boomerang")
 	var scrap_blade = _find_weapon(game, "scrap_blade")
 	_check(is_instance_valid(scrap_blade) and scrap_blade.is_melee and scrap_blade.build_volley(Vector2.RIGHT).size() == 1, "scrap blade is a real melee weapon without ammunition")
+	_check(game._roll_critical_tier(1.0) == 1, "100 percent critical chance guarantees a first-tier critical")
+	var double_crit_count := 0
+	for crit_roll in range(1000):
+		if game._roll_critical_tier(1.5) == 2:
+			double_crit_count += 1
+	_check(double_crit_count > 430 and double_crit_count < 570, "150 percent critical chance guarantees one crit tier and grants roughly 50 percent chance for tier two")
 	_check(flame.build_volley(Vector2.RIGHT).size() == 5, "fire weapon emits a short-range flame fan")
 	_check(tesla.build_volley(Vector2.RIGHT).size() == 1, "electric weapon emits a focused arc bolt")
 	_check(grenade.build_volley(Vector2.RIGHT).size() == 1 and artillery.build_volley(Vector2.RIGHT).size() == 1, "explosive and artillery weapons fire heavy shells")
-	_check(boomerang.build_volley(Vector2.RIGHT).size() == 2, "thrown weapon releases a pair of returning blades")
+	_check(boomerang.build_volley(Vector2.RIGHT).size() == 3, "thrown weapon releases a three-blade returning fan")
 	shotgun.ammo = 0
 	shotgun.tick(0.0)
 	shotgun.tick(0.43)
@@ -112,6 +129,19 @@ func _run() -> void:
 	_check(game.projectiles.get_child_count() == projectile_count_before_invalid_direction, "zero-length aim vectors are rejected instead of creating stationary projectiles")
 	zero_origin_shot.queue_free()
 	game.projectiles.position = Vector2.ZERO
+	game.inventory["echo_fragment"] = 1
+	game.projectile_spawn_event_count = 5
+	var projectile_count_before_echo := game.projectiles.get_child_count()
+	game._spawn_projectile(Vector2.RIGHT, "bullet", 5.0, Vector2(30.0, 40.0), 500.0)
+	_check(game.projectiles.get_child_count() == projectile_count_before_echo + 2, "every sixth projectile spawns one duplicate projectile without recursive duplication")
+	for echo_projectile in game.projectiles.get_children():
+		if echo_projectile.global_position.distance_to(Vector2(30.0, 40.0)) < 1.0:
+			echo_projectile.queue_free()
+	game.inventory.erase("echo_fragment")
+	game._spawn_projectile(Vector2.RIGHT, "bullet", 5.0, Vector2(3000.0, 3000.0), 500.0, 0, 0.0, 1.0, 1.0, true, 250.0)
+	var range_limited_projectile = game.projectiles.get_children().back()
+	_check(is_equal_approx(range_limited_projectile.max_distance, 250.0) and range_limited_projectile.life >= 0.6, "effective weapon range controls projectile travel distance and guarantees enough lifetime to reach it")
+	range_limited_projectile.queue_free()
 	var summoner := EnemyScript.new()
 	game.enemies.add_child(summoner)
 	summoner.setup(game.player, 100.0, 0.0, "summoner", 4)
@@ -170,7 +200,21 @@ func _run() -> void:
 	rail_shot.configure(Vector2.RIGHT, 8.0, false, 2)
 	await physics_frame
 	await physics_frame
-	_check(enemy.health < 90.0 and pierce_target.health < 100.0, "railgun penetrates multiple enemies on one swept trajectory")
+	_check(enemy.health < 90.0 and pierce_target.health < 100.0, "finite-pierce rail projectiles penetrate multiple enemies on one swept trajectory")
+	var infinite_target := EnemyScript.new()
+	game.enemies.add_child(infinite_target)
+	infinite_target.setup(game.player, 100.0, 0.0, "grunt", 1)
+	infinite_target.global_position = Vector2(220.0, 0.0)
+	var infinite_rail := ProjectileScript.new()
+	infinite_rail.set_projectile_kind("rail")
+	game.projectiles.add_child(infinite_rail)
+	infinite_rail.global_position = Vector2(10.0, 0.0)
+	infinite_rail.speed = 12000.0
+	infinite_rail.configure(Vector2.RIGHT, 8.0, false, -1)
+	await physics_frame
+	await physics_frame
+	_check(infinite_rail.pierce_remaining == -1 and infinite_target.health < 100.0, "unlimited-pierce rail shots continue through additional targets without consuming pierce")
+	_check(is_instance_valid(infinite_rail) and not infinite_rail.is_queued_for_deletion(), "unlimited-pierce rail shot remains alive until its range or lifetime ends")
 
 	var fire_shot := ProjectileScript.new()
 	fire_shot.set_projectile_kind("fire")
@@ -181,6 +225,16 @@ func _run() -> void:
 	await physics_frame
 	await physics_frame
 	_check(enemy.burn_remaining > 0.0, "fire projectiles apply a damage-over-time burn")
+	var orb_health_before := enemy.health
+	var orb_shot := ProjectileScript.new()
+	orb_shot.set_projectile_kind("orb")
+	game.projectiles.add_child(orb_shot)
+	orb_shot.global_position = Vector2(10.0, 0.0)
+	orb_shot.speed = 5000.0
+	orb_shot.configure(Vector2.RIGHT, 5.0)
+	await physics_frame
+	await physics_frame
+	_check(enemy.health < orb_health_before, "magic orb projectiles collide and damage enemies through the shared projectile pipeline")
 
 	var electric_shot := ProjectileScript.new()
 	electric_shot.set_projectile_kind("electric")
@@ -253,7 +307,7 @@ func _run() -> void:
 	range_target.global_position = Vector2(500.0, 0.0)
 	_check(not is_instance_valid(game._get_nearest_enemy(460.0)), "weapon targeting rejects enemies outside the selected weapon range")
 	_check(game._get_nearest_enemy(720.0) == range_target, "weapon targeting accepts enemies inside the selected weapon range")
-	_check(is_equal_approx(scrap_blade.weapon_range, 94.0), "melee weapon range is explicit and can scale with tier")
+	_check(is_equal_approx(scrap_blade.weapon_range, 130.0), "melee weapon range is explicit and can scale with tier")
 
 	game.get_tree().paused = false
 	game.queue_free()

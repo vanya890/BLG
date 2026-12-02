@@ -266,3 +266,22 @@
 - Headless editor scan PASS; combat tests 45/45, shop/inventory/responsive/XP progression tests 63/63, Design Studio tests PASS. Локальный Web export заблокирован отсутствующими export templates; CI workflow устанавливает их самостоятельно. 180-секундный bot smoke seed 42081: wave 6, 278 kills, 1 boss defeated, level 8, HP 160.
 - Ручная GUI-проверка в реальном браузере остаётся незавершённой; игровая сборка опубликована через GitHub Actions run 46891021492, landing page обновлён отдельным коммитом f3e4ccb; GitHub Actions run 46891300763 успешно завершил Web export и Pages deploy. Последняя фиксация статуса — 361145c.
 - Подробный отчёт: `reports/UI_EQUIPMENT_COMBAT_PASS_2026-12-02.md`.
+
+
+## Последний проход — магазин, тиры, пробивание и баланс оружия (2026-12-02)
+- Магазин: отдельное закрепление карточки с сохранением того же слота/цены между обновлениями и следующими визитами; остальные слоты случайно перегенерируются. Покупка снимает закрепление; если предмет стал недоступен, pin сбрасывается. Первое обновление каждого посещения бесплатно, последующие платные.
+- Тиры T1–T5: пересчёт от immutable base stats; за тир +48% damage, −9% fire interval, +7.5% projectile speed, +4.5% range, +16% projectile size, +22% explosion radius, −6% reload duration, +2 ammo; модель увеличивается на 5.5%. Семейства получают дополнительные pellets/flames/orbs/shells/blades.
+- Пробивание: 0 — первое попадание, N — N дополнительных целей, −1 — бесконечно. Railgun использует unlimited pierce. Rail/orb получили увеличенную collision width.
+- Крит: overflow теперь образует уровни: 100% = crit tier 1 ×2, 150% = гарантированный tier1 и 50% tier2 ×3. Крит-урон умножается отдельно; normal upgrade cap повышен до 500%.
+- Добавлены предметы на дальность ±, crit damage, размер снарядов, радиус взрыва, pierce; Echo Fragment дублирует каждый шестой projectile. События on_weapon_shot и on_projectile_spawn разведены.
+- Инвентарь разделён на секции оружия и предметов; оружие показывает тир/эффективную дальность и tooltip текущих параметров, merge tooltip показывает следующий tier.
+- После волны 20 здоровье врагов растёт геометрически ×1.06/волну, контактный урон ×1.035/волну.
+- Создан parallel benchmark harness `scripts/weapon_benchmark.ps1` + worker. Изолированные тесты всех 10 семейств, одинаковые seeds, T1 и T5, 3 seeds × 45s, parallelism 3. Все 60 прогонов PASSED. T5 улучшил медиану убийств у всех 10 семейств. Диапазон бонуса median kills: +8% у sidearm до +194% у artillery.
+- Median kills T1 → T5: sidearm 47→53, shotgun 29→49, railgun 44→42, orbital 26→58, flamethrower 13→47, Tesla 36→59, grenade 20→45, artillery 25→51, boomerang 20→40, scrap blade 41→56. Короткие 45s тесты wave1–2, не финальная long-run balance сертификация.
+- Проверки: editor scan PASS; combat 64 assertions PASS; shop/inventory 75 PASS; runtime profiler PASS; Design Studio PASS; git diff --check PASS.
+- Отчёт: `reports/WEAPON_TIER_SHOP_BALANCE_2026-12-02.md`; инструкция: `WEAPON_BENCHMARKS.md`.
+- Остаются открытыми: elemental matchups/reactions, ground zones, полная матрица предметов всех статов, damage-by-weapon attribution, GUI/browser visual QA.
+
+- Закрепление поддерживает до трёх предложений в одной категории одновременно; снятие одной закреплённой карточки не затрагивает остальные. Миграция старого checkpoint с одиночным pin поддерживается.
+- Effective range синхронизирован с max projectile travel distance и временем жизни снаряда; увеличение/уменьшение дальности теперь влияет на фактическую дистанцию полёта, а не только на выбор цели.
+- После всех изменений heuristic bot smoke 60s seed 42175: PASS, wave 3, 73 kills, level 5, HP 140/140, stderr пустой.

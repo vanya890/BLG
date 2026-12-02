@@ -138,6 +138,8 @@ var shop_category := "artifact"
 var shop_tab_buttons: Dictionary = {}
 var shop_reroll_count := 0
 var shop_reroll_cost := 3
+var shop_pinned_offers: Dictionary = {}
+var shop_free_reroll_used := false
 var menu_active := false
 var pause_active := false
 var main_menu_panel: PanelContainer
@@ -152,10 +154,17 @@ var item_event_counts: Dictionary = {}
 var item_cooldowns: Dictionary = {}
 var item_kills_this_wave := 0
 var item_low_health_used := false
+var weapon_shot_event_count := 0
+var projectile_spawn_event_count := 0
 var artifact_damage_multiplier := 0.0
 var artifact_attack_speed_multiplier := 0.0
 var artifact_move_speed_multiplier := 0.0
 var artifact_luck := 0.0
+var artifact_crit_damage_multiplier := 0.0
+var artifact_weapon_range_multiplier := 0.0
+var artifact_projectile_size_multiplier := 0.0
+var artifact_pierce_bonus := 0
+var artifact_explosion_radius_multiplier := 0.0
 var periodic_item_clock := 0.0
 var player_base_move_speed := 260.0
 var settings_panel: PanelContainer
@@ -181,6 +190,9 @@ var _perf_last_max_frame_ms := 0.0
 var runtime_profiler: RefCounted
 var profiler_snapshot: Dictionary = {}
 var profiler_enabled := false
+var benchmark_mode := false
+var benchmark_weapon_id := ""
+var benchmark_weapon_tier := 1
 
 # Automated test harness configuration (provided by test_runner.ps1).
 var test_enabled := false
@@ -221,6 +233,11 @@ func _ready() -> void:
 	_create_world()
 	for weapon in player.weapon_nodes:
 		inventory["weapon_" + str(weapon.weapon_id)] = 1
+	benchmark_weapon_id = OS.get_environment("BENCH_WEAPON_ID")
+	benchmark_weapon_tier = clampi(int(OS.get_environment("BENCH_WEAPON_TIER")), 1, 5)
+	benchmark_mode = not benchmark_weapon_id.is_empty()
+	if benchmark_mode:
+		_configure_benchmark_loadout()
 	_apply_character()
 	current_map = selected_map if selected_map != "random" else ["scrapyard", "city", "laboratory"].pick_random()
 	world.get_node("Arena").set_map_theme(current_map)
@@ -598,11 +615,30 @@ func _toggle_inventory() -> void:
 	scroll.custom_minimum_size = Vector2(0, 360)
 	scroll.size_flags_vertical = Control.SIZE_EXPAND_FILL
 	stack.add_child(scroll)
+	var inventory_content := VBoxContainer.new()
+	inventory_content.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	inventory_content.add_theme_constant_override("separation", 12)
+	scroll.add_child(inventory_content)
+	var weapon_heading := Label.new()
+	weapon_heading.text = "ОРУЖИЕ И ТИРЫ"
+	weapon_heading.add_theme_font_size_override("font_size", 13)
+	weapon_heading.add_theme_color_override("font_color", Color("#f0c979"))
+	inventory_content.add_child(weapon_heading)
+	var weapon_grid := GridContainer.new()
+	weapon_grid.columns = 4
+	weapon_grid.add_theme_constant_override("h_separation", 10)
+	weapon_grid.add_theme_constant_override("v_separation", 10)
+	inventory_content.add_child(weapon_grid)
+	var items_heading := Label.new()
+	items_heading.text = "АРТЕФАКТЫ И ПРЕДМЕТЫ"
+	items_heading.add_theme_font_size_override("font_size", 13)
+	items_heading.add_theme_color_override("font_color", Color("#9ed9c9"))
+	inventory_content.add_child(items_heading)
 	var grid := GridContainer.new()
 	grid.columns = 4
 	grid.add_theme_constant_override("h_separation", 10)
 	grid.add_theme_constant_override("v_separation", 10)
-	scroll.add_child(grid)
+	inventory_content.add_child(grid)
 	var keys: Array[String] = []
 	for item_id in inventory.keys():
 		if int(inventory[item_id]) > 0:
@@ -621,7 +657,16 @@ func _toggle_inventory() -> void:
 		var name_label := Label.new()
 		var category := str(definition.get("category", "passive"))
 		var category_label := "ОРУЖИЕ" if category == "weapon" else ("АКТИВНЫЙ" if category == "active" else ("УНИКАЛЬНЫЙ" if category == "unique" else ("УЛУЧШЕНИЕ" if category == "upgrade" else "ПАССИВНЫЙ")))
-		name_label.text = "[%s] %s" % [category_label, str(definition.get("title", item_id))]
+		var weapon_detail := ""
+		if item_id.begins_with("weapon_"):
+			for owned_weapon in player.weapon_nodes:
+				if is_instance_valid(owned_weapon) and str(owned_weapon.weapon_id) == item_id.trim_prefix("weapon_"):
+					weapon_detail = "T%d · R%.0f" % [int(owned_weapon.weapon_tier), float(owned_weapon.weapon_range) * maxf(0.25, 1.0 + artifact_weapon_range_multiplier)]
+					tile.tooltip_text = "%s\nТир %d · Урон ×%.2f · Скорость ×%.2f · Снаряд ×%.2f · Взрыв ×%.2f" % [str(definition.get("description", "")), int(owned_weapon.weapon_tier), float(owned_weapon.damage_scale), float(owned_weapon.base_fire_interval_value / maxf(owned_weapon.base_fire_interval, 0.01)), float(owned_weapon.projectile_size_scale), float(owned_weapon.explosion_radius_scale)]
+					break
+		name_label.text = "[%s%s] %s" % [category_label, " · " + weapon_detail if not weapon_detail.is_empty() else "", str(definition.get("title", item_id))]
+		if not item_id.begins_with("weapon_"):
+			tile.tooltip_text = str(definition.get("description", ""))
 		name_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 		name_label.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 		name_label.add_theme_font_size_override("font_size", 9)
@@ -647,6 +692,7 @@ func _toggle_inventory() -> void:
 		if item_id.begins_with("weapon_") and _get_merge_pair(item_id.trim_prefix("weapon_")).size() == 2:
 			var merge_button := Button.new()
 			merge_button.text = "СЛИТЬ ×2"
+			merge_button.tooltip_text = "Следующий тир: +48% урона, −9% интервала, +7,5% скорости, +4,5% дальности, +16% размера снаряда, +22% радиуса взрыва и +2 боеприпаса"
 			merge_button.custom_minimum_size = Vector2(116, 24)
 			merge_button.add_theme_font_size_override("font_size", 8)
 			merge_button.pressed.connect(_merge_weapon.bind(item_id))
@@ -659,7 +705,9 @@ func _toggle_inventory() -> void:
 		drop_button.pressed.connect(_remove_inventory_item.bind(item_id, false))
 		actions.add_child(drop_button)
 		tile.add_child(actions)
-		grid.add_child(tile)
+		(weapon_grid if item_id.begins_with("weapon_") else grid).add_child(tile)
+	weapon_heading.visible = not weapon_grid.get_children().is_empty()
+	items_heading.visible = not grid.get_children().is_empty()
 	if keys.is_empty():
 		var empty := Label.new()
 		empty.text = "Пока пусто. Даже карманы целы."
@@ -930,14 +978,15 @@ func _update_arsenal(delta: float) -> void:
 		return
 	var base_damage := damage * (1.0 + artifact_damage_multiplier)
 	for weapon in player.weapon_nodes:
-		var weapon_target := _get_nearest_enemy(float(weapon.weapon_range))
+		var effective_weapon_range := float(weapon.weapon_range) * maxf(0.25, 1.0 + artifact_weapon_range_multiplier)
+		var weapon_target := _get_nearest_enemy(effective_weapon_range)
 		weapon.update_target(weapon_target)
 		weapon.fire_interval = maxf(0.16, weapon.base_fire_interval * (attack_interval / 0.7) / maxf(0.25, 1.0 + artifact_attack_speed_multiplier))
 		if not is_instance_valid(weapon_target):
 			continue
 		if weapon.tick(delta):
 			var muzzle_position: Vector2 = weapon.get_muzzle_position()
-			var direction: Vector2 = player.global_position.direction_to(nearest.global_position)
+			var direction: Vector2 = player.global_position.direction_to(weapon_target.global_position)
 			if bool(weapon.get("is_melee")):
 				_perform_melee_attack(weapon, direction, base_damage)
 			else:
@@ -946,8 +995,13 @@ func _update_arsenal(delta: float) -> void:
 					var shot_direction: Vector2 = shot.get("direction", direction)
 					var shot_damage: float = base_damage * float(weapon.damage_scale) * float(shot.get("damage_scale", 1.0))
 					var shot_speed: float = float(weapon.projectile_speed) * float(shot.get("speed_scale", 1.0))
-					_spawn_projectile(shot_direction, weapon.projectile_kind, shot_damage, muzzle_position, shot_speed, int(shot.get("pierce", 0)), float(shot.get("curve_rate", 0.0)))
-			_trigger_items("on_volley", {"direction": direction, "weapon": weapon.weapon_id})
+					var shot_pierce := int(shot.get("pierce", weapon.tier_pierce_bonus))
+					if shot_pierce >= 0:
+						shot_pierce += artifact_pierce_bonus
+					_spawn_projectile(shot_direction, weapon.projectile_kind, shot_damage, muzzle_position, shot_speed, shot_pierce, float(shot.get("curve_rate", 0.0)), float(shot.get("size_scale", weapon.projectile_size_scale)) * (1.0 + artifact_projectile_size_multiplier), float(shot.get("explosion_scale", weapon.explosion_radius_scale)) * (1.0 + artifact_explosion_radius_multiplier), true, effective_weapon_range)
+			weapon_shot_event_count += 1
+			_trigger_items("on_weapon_shot", {"direction": direction, "weapon": weapon.weapon_id, "shot_index": weapon_shot_event_count})
+			_trigger_items("on_volley", {"direction": direction, "weapon": weapon.weapon_id, "shot_index": weapon_shot_event_count})
 	if drone_level > 0:
 		var drone_target := _get_nearest_enemy(720.0)
 		attack_timer -= delta
@@ -958,8 +1012,8 @@ func _update_arsenal(delta: float) -> void:
 
 func _perform_melee_attack(weapon: Node2D, direction: Vector2, base_damage: float) -> void:
 	var hit_count := 0
-	var attack_range := float(weapon.weapon_range) + float(weapon.weapon_tier - 1) * 8.0
-	var half_arc := 0.92
+	var attack_range := (float(weapon.weapon_range) + float(weapon.weapon_tier - 1) * 8.0) * maxf(0.25, 1.0 + artifact_weapon_range_multiplier)
+	var half_arc := 1.12 + float(weapon.weapon_tier - 1) * 0.07
 	for enemy in enemies.get_children():
 		if not is_instance_valid(enemy) or bool(enemy.get("is_dead")):
 			continue
@@ -989,7 +1043,7 @@ func _on_turret_fire(origin: Vector2, direction: Vector2, shot_damage: float, sh
 	_spawn_projectile(direction, projectile_kind, shot_damage, origin, shot_speed)
 
 
-func _spawn_projectile(direction: Vector2, kind: String = "bullet", shot_damage: float = -1.0, origin: Variant = null, shot_speed: float = -1.0, pierce: int = 0, curve_rate: float = 0.0) -> void:
+func _spawn_projectile(direction: Vector2, kind: String = "bullet", shot_damage: float = -1.0, origin: Variant = null, shot_speed: float = -1.0, pierce: int = 0, curve_rate: float = 0.0, size_scale: float = 1.0, explosion_scale: float = 1.0, trigger_spawn_event: bool = true, max_distance_override: float = -1.0) -> void:
 	var spawn_started_usec := Time.get_ticks_usec()
 	if direction.length_squared() < 0.0001 or not is_instance_valid(projectiles):
 		return
@@ -999,20 +1053,38 @@ func _spawn_projectile(direction: Vector2, kind: String = "bullet", shot_damage:
 	var spawn_origin: Vector2 = origin if origin is Vector2 else player.global_position
 	projectile.global_position = spawn_origin
 	var final_damage := shot_damage if shot_damage > 0.0 else damage * (1.0 + artifact_damage_multiplier)
-	var was_critical := randf() < minf(0.85, crit_chance + artifact_luck * 0.001)
+	var critical_tier := _roll_critical_tier(crit_chance + artifact_luck * 0.01)
+	var was_critical := critical_tier > 0
 	if was_critical:
-		final_damage *= 2.0
+		final_damage *= (1.0 + float(critical_tier)) * maxf(0.1, 1.0 + artifact_crit_damage_multiplier)
 	projectile.configure(direction, final_damage, was_critical, pierce, curve_rate)
+	projectile.critical_tier = critical_tier
+	projectile.projectile_size_scale = maxf(0.25, size_scale)
+	projectile.explosion_radius_scale = maxf(0.25, explosion_scale)
+	projectile.scale = Vector2.ONE * projectile.projectile_size_scale
 	if shot_speed > 0.0:
 		projectile.speed = shot_speed
+	if max_distance_override > 0.0:
+		projectile.max_distance = max_distance_override
+	projectile.life = maxf(projectile.life, projectile.max_distance / maxf(1.0, projectile.speed) + 0.1)
 	projectile.hit_enemy.connect(_on_projectile_hit)
 	projectile.explosion_requested.connect(_on_projectile_explosion)
 	if kind == "thrown":
 		projectile.return_target = player
 	# Enter the tree only after every simulation and visual field is initialized.
 	projectiles.add_child(projectile)
+	projectile_spawn_event_count += 1
+	if trigger_spawn_event:
+		_trigger_items("on_projectile_spawn", {"direction": direction.normalized(), "origin": spawn_origin, "kind": kind, "damage": final_damage, "speed": projectile.speed, "pierce": pierce, "spawn_index": projectile_spawn_event_count, "size_scale": projectile.projectile_size_scale, "explosion_scale": projectile.explosion_radius_scale, "max_distance": projectile.max_distance})
 	if profiler_enabled:
 		runtime_profiler.record_sample("projectile_spawn", float(Time.get_ticks_usec() - spawn_started_usec) / 1000.0)
+
+
+func _roll_critical_tier(chance: float) -> int:
+	var safe_chance := maxf(0.0, chance)
+	var guaranteed_tier := int(floor(safe_chance))
+	var fractional_tier := safe_chance - float(guaranteed_tier)
+	return guaranteed_tier + (1 if randf() < fractional_tier else 0)
 
 
 func _on_enemy_died(world_position: Vector2, xp_value: int) -> void:
@@ -1143,14 +1215,15 @@ func _apply_kill_heal(amount: float) -> void:
 
 
 func _get_enemy_health_scale() -> float:
-	var late_wave_pressure := pow(1.0 + maxf(0.0, float(wave - 20)) * 0.018, 1.35)
-	return (1.0 + wave * 0.14) * clampf(adaptive_difficulty, 0.78, 1.65) * late_wave_pressure
+	var geometric_late_pressure := pow(1.06, maxf(0.0, float(wave - 20)))
+	return (1.0 + wave * 0.14) * clampf(adaptive_difficulty, 0.78, 1.65) * geometric_late_pressure
 
 
 func _get_enemy_contact_damage() -> float:
 	# Contact pressure continues to rise in long runs, but remains deterministic and readable.
-	var late_wave_pressure := 1.0 + minf(float(wave), 80.0) * 0.035
-	return 5.0 * clampf(adaptive_difficulty, 0.78, 1.65) * late_wave_pressure
+	var early_pressure := 1.0 + minf(float(wave), 20.0) * 0.035
+	var geometric_late_pressure := pow(1.035, maxf(0.0, float(wave - 20)))
+	return 5.0 * clampf(adaptive_difficulty, 0.78, 1.65) * early_pressure * geometric_late_pressure
 
 
 func _update_adaptive_difficulty() -> void:
@@ -1203,6 +1276,7 @@ func _open_shop(harvest_bonus: int) -> void:
 	shop_active = true
 	shop_reroll_count = 0
 	shop_reroll_cost = 3
+	shop_free_reroll_used = false
 	shop_category = "artifact_passive"
 	shop_offer_groups.clear()
 	shop_tab_buttons.clear()
@@ -1343,10 +1417,19 @@ func _refresh_shop_ui() -> void:
 		cost_label.add_theme_color_override("font_color", Color("#f0c979"))
 		cost_label.add_theme_font_size_override("font_size", 10)
 		details.add_child(cost_label)
+		var pin_button := Button.new()
+		var is_pinned := _is_shop_offer_pinned(shop_category, index)
+		pin_button.text = "📌" if is_pinned else "ЗАКРЕПИТЬ"
+		pin_button.tooltip_text = "Оставить этот предмет в том же слоте следующего магазина" if not is_pinned else "Открепить предмет"
+		pin_button.custom_minimum_size = Vector2(68, 34)
+		pin_button.add_theme_font_size_override("font_size", 9)
+		pin_button.disabled = bought
+		pin_button.pressed.connect(_toggle_shop_pin.bind(shop_category, index))
+		row.add_child(pin_button)
 		button.pressed.connect(_buy_shop_item.bind(index))
 		offer_list.add_child(button)
-	shop_reroll_button.text = "ОБНОВИТЬ ЭТУ КАТЕГОРИЮ  •  %d" % shop_reroll_cost
-	shop_reroll_button.disabled = materials < shop_reroll_cost or shop_offers.is_empty()
+	shop_reroll_button.text = "ОБНОВИТЬ БЕСПЛАТНО" if not shop_free_reroll_used else "ОБНОВИТЬ  •  %d" % shop_reroll_cost
+	shop_reroll_button.disabled = (shop_free_reroll_used and materials < shop_reroll_cost) or shop_offers.is_empty()
 
 func _buy_shop_item(index: int) -> void:
 	if index < 0 or index >= shop_offers.size():
@@ -1358,6 +1441,8 @@ func _buy_shop_item(index: int) -> void:
 		return
 	materials -= cost
 	offer["bought"] = true
+	if _is_shop_offer_pinned(shop_category, index):
+		_unpin_shop_offer(shop_category, index)
 	shop_offers[index] = offer
 	shop_offer_groups[shop_category] = shop_offers.duplicate(true)
 	_apply_shop_upgrade(item_id)
@@ -1400,24 +1485,87 @@ func _apply_shop_upgrade(upgrade_id: String) -> void:
 		"multishot": multishot += 1
 		"armor": armor = minf(0.65, armor + 0.12)
 		"regen": regen += 0.7
-		"crit": crit_chance = minf(0.60, crit_chance + 0.06)
+		"crit": crit_chance = minf(5.0, crit_chance + 0.06)
 		"drone": drone_level += 1
 	_refresh_player_equipment()
 
 
 func _reroll_shop() -> void:
-	if materials < shop_reroll_cost or shop_category.is_empty():
+	if shop_category.is_empty() or shop_offers.is_empty():
 		return
-	materials -= shop_reroll_cost
+	if shop_free_reroll_used:
+		if materials < shop_reroll_cost:
+			return
+		materials -= shop_reroll_cost
+		shop_reroll_cost += 2
+	else:
+		shop_free_reroll_used = true
 	shop_reroll_count += 1
-	shop_reroll_cost += 2
 	shop_offers = _generate_shop_offers(shop_category)
 	shop_offer_groups[shop_category] = shop_offers.duplicate(true)
 	_refresh_shop_ui()
 	_update_hud()
 
+
+func _is_shop_offer_pinned(category: String, index: int) -> bool:
+	var stored_pins: Variant = shop_pinned_offers.get(category, [])
+	var pinned_entries: Array = stored_pins if stored_pins is Array else ([stored_pins] if stored_pins is Dictionary else [])
+	for pinned_entry in pinned_entries:
+		if pinned_entry is Dictionary and int(pinned_entry.get("index", -1)) == index:
+			return true
+	return false
+
+
+func _unpin_shop_offer(category: String, index: int) -> void:
+	var stored_pins: Variant = shop_pinned_offers.get(category, [])
+	var pinned_entries: Array = stored_pins if stored_pins is Array else ([stored_pins] if stored_pins is Dictionary else [])
+	var remaining_pins: Array[Dictionary] = []
+	for pinned_entry in pinned_entries:
+		if pinned_entry is Dictionary and int(pinned_entry.get("index", -1)) != index:
+			remaining_pins.append(pinned_entry.duplicate(true))
+	if remaining_pins.is_empty():
+		shop_pinned_offers.erase(category)
+	else:
+		shop_pinned_offers[category] = remaining_pins
+
+
+func _toggle_shop_pin(category: String, index: int) -> void:
+	if category != shop_category or index < 0 or index >= shop_offers.size():
+		return
+	var offer: Dictionary = shop_offers[index]
+	if bool(offer.get("bought", false)):
+		return
+	if _is_shop_offer_pinned(category, index):
+		_unpin_shop_offer(category, index)
+	else:
+		var stored_pins: Variant = shop_pinned_offers.get(category, [])
+		var pinned_entries: Array = stored_pins if stored_pins is Array else ([stored_pins] if stored_pins is Dictionary else [])
+		if pinned_entries.size() >= 3:
+			return
+		pinned_entries.append({"index": index, "offer": offer.duplicate(true)})
+		shop_pinned_offers[category] = pinned_entries
+	_refresh_shop_ui()
+
+func _configure_benchmark_loadout() -> void:
+	for existing_weapon in player.weapon_nodes.duplicate():
+		player.weapon_nodes.erase(existing_weapon)
+		existing_weapon.queue_free()
+	inventory.clear()
+	if player.add_weapon(benchmark_weapon_id):
+		var benchmark_weapon: Node2D = player.weapon_nodes.back()
+		benchmark_weapon.set_tier(benchmark_weapon_tier)
+		inventory["weapon_" + benchmark_weapon_id] = 1
+	else:
+		push_error("Unknown benchmark weapon id: " + benchmark_weapon_id)
+	player._rearrange_weapons()
+	_refresh_player_equipment()
+
+
 func _bot_shop_turn() -> void:
 	if not shop_active or not bot_enabled:
+		return
+	if benchmark_mode:
+		_close_shop()
 		return
 	var previous_category := shop_category
 	var purchases := 0
@@ -1803,7 +1951,7 @@ func _apply_upgrade(upgrade: Dictionary, panel: PanelContainer) -> void:
 		"regen":
 			regen += 1.0
 		"crit":
-			crit_chance = minf(0.60, crit_chance + 0.08)
+			crit_chance = minf(5.0, crit_chance + 0.08)
 		"drone":
 			drone_level += 1
 	_refresh_player_equipment()
@@ -1963,6 +2111,13 @@ func _bot_update(delta: float) -> void:
 			loot_dist = offset.length()
 			loot = offset.normalized()
 	var direction := danger * 2.8 + orbit * 0.75
+	# Melee-only loadouts must deliberately close distance instead of orbiting outside their hit arc.
+	var melee_engage_range := INF
+	for owned_weapon in player.weapon_nodes:
+		if is_instance_valid(owned_weapon) and bool(owned_weapon.get("is_melee")):
+			melee_engage_range = minf(melee_engage_range, float(owned_weapon.weapon_range) * 0.82)
+	if is_instance_valid(nearest) and melee_engage_range < INF and nearest_dist > melee_engage_range:
+		direction += (nearest.global_position - pos).normalized() * 2.4
 	if is_instance_valid(active_event):
 		var event_offset: Vector2 = active_event.global_position - pos
 		if event_offset.length_squared() < 420.0 * 420.0 and danger.length() < 1.2:
@@ -2138,18 +2293,58 @@ func _generate_shop_offers(category: String) -> Array[Dictionary]:
 	var pool := _build_shop_pool(category)
 	pool.shuffle()
 	var offers: Array[Dictionary] = []
-	for index in range(mini(3, pool.size())):
-		var offer: Dictionary = pool[index]
+	var pinned_ids: Dictionary = {}
+	var valid_pins: Array[Dictionary] = []
+	var stored_pins: Variant = shop_pinned_offers.get(category, [])
+	var pinned_entries: Array = stored_pins if stored_pins is Array else ([stored_pins] if stored_pins is Dictionary else [])
+	for pinned_entry_variant in pinned_entries:
+		if not pinned_entry_variant is Dictionary:
+			continue
+		var pinned_entry: Dictionary = pinned_entry_variant
+		var pinned_offer: Dictionary = pinned_entry.get("offer", {}).duplicate(true)
+		var pinned_id := str(pinned_offer.get("id", ""))
+		if pinned_id.is_empty() or pinned_ids.has(pinned_id) or not _can_purchase_shop_item(pinned_id):
+			continue
+		var pinned_slot := clampi(int(pinned_entry.get("index", 0)), 0, 2)
+		while offers.size() <= pinned_slot:
+			offers.append({})
+		if not offers[pinned_slot].is_empty():
+			continue
+		pinned_offer["category"] = category
+		pinned_offer["bought"] = false
+		offers[pinned_slot] = pinned_offer
+		pinned_ids[pinned_id] = true
+		valid_pins.append(pinned_entry.duplicate(true))
+	if valid_pins.is_empty():
+		shop_pinned_offers.erase(category)
+	else:
+		shop_pinned_offers[category] = valid_pins
+	var next_index := 0
+	for candidate in pool:
+		if offers.size() >= 3:
+			break
+		if pinned_ids.has(str(candidate.get("id", ""))):
+			continue
 		var rarity_cost := 0
-		match str(offer.get("rarity", "Обычное")):
+		match str(candidate.get("rarity", "Обычное")):
 			"Редкое": rarity_cost = 3
 			"Эпическое": rarity_cost = 6
 			"Легендарное": rarity_cost = 10
-		offer["category"] = category
-		offer["cost"] = 5 + wave + rarity_cost + shop_reroll_count
-		offer["bought"] = false
-		offers.append(offer)
-	return offers
+		candidate["category"] = category
+		candidate["cost"] = 5 + wave + rarity_cost + shop_reroll_count
+		candidate["bought"] = false
+		while next_index < offers.size() and not offers[next_index].is_empty():
+			next_index += 1
+		if next_index < offers.size():
+			offers[next_index] = candidate
+		else:
+			offers.append(candidate)
+		next_index += 1
+	var compact_offers: Array[Dictionary] = []
+	for offer in offers:
+		if not offer.is_empty():
+			compact_offers.append(offer)
+	return compact_offers
 
 
 func _select_shop_category(category: String) -> void:
@@ -2385,6 +2580,11 @@ func _recalculate_artifact_bonuses() -> void:
 	artifact_attack_speed_multiplier = 0.0
 	artifact_move_speed_multiplier = 0.0
 	artifact_luck = 0.0
+	artifact_crit_damage_multiplier = 0.0
+	artifact_weapon_range_multiplier = 0.0
+	artifact_projectile_size_multiplier = 0.0
+	artifact_pierce_bonus = 0
+	artifact_explosion_radius_multiplier = 0.0
 	var armor_conversion := 0.0
 	var drone_regen := 0.0
 	for item_id in inventory:
@@ -2403,6 +2603,11 @@ func _recalculate_artifact_bonuses() -> void:
 						"move_speed_multiplier": artifact_move_speed_multiplier += value
 						"max_hp": applied["max_hp"] += value
 						"crit_chance": artifact_luck += value * 100.0
+						"crit_damage_multiplier": artifact_crit_damage_multiplier += value
+						"weapon_range_multiplier": artifact_weapon_range_multiplier += value
+						"projectile_size_multiplier": artifact_projectile_size_multiplier += value
+						"pierce_bonus": artifact_pierce_bonus += int(round(value))
+						"explosion_radius_multiplier": artifact_explosion_radius_multiplier += value
 						"dodge_chance": applied["dodge"] += value
 						"armor": applied["armor"] += value
 						"regen": applied["regen"] += value
@@ -2451,8 +2656,13 @@ func _trigger_items(event_name: String, context: Dictionary) -> void:
 					if bool(context.get("critical", false)):
 						_chain_lightning(context.get("position", player.global_position), float(effect.get("damage", 1.0)) * stacks, int(effect.get("jumps", 1)), float(effect.get("range", 150.0)))
 				"echo_shot":
-					if volley_index > 0 and volley_index % interval == 0:
+					var shot_index := int(context.get("shot_index", volley_index))
+					if shot_index > 0 and shot_index % interval == 0:
 						_spawn_echo_shot(context.get("direction", Vector2.RIGHT), float(stacks))
+				"duplicate_projectile":
+					var spawn_index := int(context.get("spawn_index", 0))
+					if spawn_index > 0 and spawn_index % interval == 0:
+						_spawn_projectile(context.get("direction", Vector2.RIGHT), str(context.get("kind", "bullet")), float(context.get("damage", damage)) * float(effect.get("damage_scale", 0.65)) * float(stacks), context.get("origin", player.global_position), float(context.get("speed", 620.0)), int(context.get("pierce", 0)), 0.0, float(context.get("size_scale", 1.0)), float(context.get("explosion_scale", 1.0)), false, float(context.get("max_distance", -1.0)))
 				"support_turret":
 					var support_turret_key := "%s:%s" % [str(item_id), action]
 					var support_turret_interval := float(effect.get("interval", 24.0))
@@ -2490,7 +2700,7 @@ func _on_projectile_hit(target: Node2D, hit_damage: float, was_critical: bool, p
 	if not is_instance_valid(target):
 		return
 	if projectile_kind == "electric":
-		_chain_lightning(target.global_position, hit_damage * 0.55, 2, 175.0, target)
+		_chain_lightning(target.global_position, hit_damage * 0.70, 3, 210.0, target)
 	if not was_critical:
 		return
 	_trigger_items("on_crit", {
@@ -2502,11 +2712,7 @@ func _on_projectile_hit(target: Node2D, hit_damage: float, was_critical: bool, p
 
 
 func _spawn_echo_shot(direction: Vector2, strength: float) -> void:
-	var projectile := ProjectileScript.new()
-	projectiles.add_child(projectile)
-	projectile.global_position = player.global_position
-	projectile.configure(direction, damage * (1.0 + artifact_damage_multiplier) * 0.65 * strength, false)
-	projectile.hit_enemy.connect(_on_projectile_hit)
+	_spawn_projectile(direction, "bullet", damage * (1.0 + artifact_damage_multiplier) * 0.65 * strength, player.global_position, 620.0, 0, 0.0, 1.0, 1.0, false)
 
 
 func _on_projectile_explosion(position: Vector2, radius: float, explosion_damage: float) -> void:
@@ -2681,6 +2887,8 @@ func _save_run_checkpoint() -> void:
 		"bot_damage_taken": bot_damage_taken,
 		"inventory": inventory.duplicate(true),
 		"item_cooldowns": item_cooldowns.duplicate(true),
+		"weapon_shot_event_count": weapon_shot_event_count,
+		"projectile_spawn_event_count": projectile_spawn_event_count,
 		"artifact_damage_multiplier": artifact_damage_multiplier,
 		"artifact_attack_speed_multiplier": artifact_attack_speed_multiplier,
 		"artifact_move_speed_multiplier": artifact_move_speed_multiplier,
@@ -2692,6 +2900,7 @@ func _save_run_checkpoint() -> void:
 		"wave_damage_taken": wave_damage_taken,
 		"selected_active_artifact": selected_active_artifact_id,
 		"active_artifact_cooldowns": active_artifact_cooldowns.duplicate(true),
+		"shop_pinned_offers": shop_pinned_offers.duplicate(true),
 		"weapon_loadout": player.weapon_nodes.map(func(weapon: Node2D) -> Dictionary: return {"id": str(weapon.weapon_id), "tier": int(weapon.weapon_tier)}),
 		"weapon_ammo": _get_weapon_ammo_state()
 	}
@@ -2745,6 +2954,7 @@ func _continue_saved_run() -> void:
 	bot_damage_taken = float(state.get("bot_damage_taken", 0.0))
 	bot_last_hp = player_hp
 	inventory = state.get("inventory", {}).duplicate(true)
+	shop_pinned_offers = state.get("shop_pinned_offers", {}).duplicate(true)
 	var saved_loadout: Array = state.get("weapon_loadout", [{"id":"sidearm", "tier":1}])
 	for weapon in player.weapon_nodes.duplicate():
 		player.weapon_nodes.erase(weapon)
@@ -2781,6 +2991,8 @@ func _continue_saved_run() -> void:
 	_sync_active_artifact_selection()
 	_refresh_player_equipment()
 	item_cooldowns = state.get("item_cooldowns", {}).duplicate(true)
+	weapon_shot_event_count = int(state.get("weapon_shot_event_count", 0))
+	projectile_spawn_event_count = int(state.get("projectile_spawn_event_count", 0))
 	artifact_damage_multiplier = float(state.get("artifact_damage_multiplier", 0.0))
 	artifact_attack_speed_multiplier = float(state.get("artifact_attack_speed_multiplier", 0.0))
 	artifact_move_speed_multiplier = float(state.get("artifact_move_speed_multiplier", 0.0))
