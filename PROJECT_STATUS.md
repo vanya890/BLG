@@ -116,3 +116,15 @@
 - `20261202-130042-dcbd30cb` и `20261202-130145-1994b22d`: два запуска сценария `startup`, оба `PASSED`, код выхода 0, stderr пустой.
 - Короткие headless smoke-тесты на 300 и 1800 кадров завершились с кодом 0. Более длинный smoke-run подтвердил активную волну, работу автопилота и обновление телеметрии.
 - GUI-проверка изображения пока заблокирована особенностью текущего удалённого рабочего стола: скриншот не показал окно Godot. Поэтому визуальное качество в реальном окне ещё требует отдельной проверки.
+
+## Web build and GitHub Pages (2026-12-02)
+- Published the current 0.7 project source to the public repository: https://github.com/vanya890/BLG
+- Added a Web export preset using Godot 4.7.2 stable, Compatibility renderer, and single-threaded Web export for browser compatibility.
+- Added a GitHub Actions workflow at `.github/workflows/deploy-web.yml`: it downloads the matching official editor and export templates, verifies their SHA-512 checksums, imports/validates the project, exports the Web build, and deploys it to GitHub Pages.
+- Added a lightweight Russian-language landing page at `site/index.html`; the exported game is published under `/game/`.
+- First successful CI build and Pages deployment: run `46858592986`, commit `c5d8849159b368384a2e1109414336355923933a`.
+- Verified the landing page and all core Web artifacts over HTTPS: HTTP 200 for `/`, `/game/`, `index.js`, `index.wasm`, and `index.pck`.
+- Local Godot 4.7.2 headless editor scan and 180-frame startup smoke test both passed. Browser runtime gameplay has not yet been visually inspected in a real browser.
+- Public links:
+  - Landing page: https://vanya890.github.io/BLG/
+  - Direct game: https://vanya890.github.io/BLG/game/
