@@ -1,0 +1,130 @@
+extends CharacterBody2D
+
+@export var move_speed: float = 260.0
+
+var _pulse_time: float = 0.0
+var bot_enabled := false
+var bot_direction := Vector2.ZERO
+var equipment: Dictionary = {}
+
+func set_equipment(value: Dictionary) -> void:
+	equipment = value.duplicate(true)
+	queue_redraw()
+
+func _ready() -> void:
+	var hitbox := CollisionShape2D.new()
+	var circle := CircleShape2D.new()
+	circle.radius = 13.0
+	hitbox.shape = circle
+	add_child(hitbox)
+	queue_redraw()
+
+func _physics_process(delta: float) -> void:
+	_pulse_time += delta
+	var direction := bot_direction if bot_enabled else Vector2.ZERO
+	if not bot_enabled and (Input.is_key_pressed(KEY_A) or Input.is_key_pressed(KEY_LEFT)):
+		direction.x -= 1.0
+	if not bot_enabled and (Input.is_key_pressed(KEY_D) or Input.is_key_pressed(KEY_RIGHT)):
+		direction.x += 1.0
+	if not bot_enabled and (Input.is_key_pressed(KEY_W) or Input.is_key_pressed(KEY_UP)):
+		direction.y -= 1.0
+	if not bot_enabled and (Input.is_key_pressed(KEY_S) or Input.is_key_pressed(KEY_DOWN)):
+		direction.y += 1.0
+	velocity = direction.normalized() * move_speed
+	move_and_slide()
+	queue_redraw()
+
+func _draw() -> void:
+	var bob := sin(_pulse_time * 4.0) * 1.2
+	# Ground shadow and chunky boots.
+	draw_colored_polygon(PackedVector2Array([Vector2(-19, 13), Vector2(-12, 8), Vector2(13, 8), Vector2(20, 14), Vector2(11, 20), Vector2(-12, 19)]), Color(0.0, 0.0, 0.0, 0.28))
+	draw_colored_polygon(PackedVector2Array([Vector2(-14, 8 + bob), Vector2(-5, 8 + bob), Vector2(-7, 18), Vector2(-16, 17)]), Color("#4b5553"))
+	draw_colored_polygon(PackedVector2Array([Vector2(5, 8 + bob), Vector2(14, 8 + bob), Vector2(16, 17), Vector2(7, 18)]), Color("#4b5553"))
+	draw_line(Vector2(-14, 15 + bob), Vector2(-7, 15 + bob), Color("#e0b56d"), 2.0)
+	draw_line(Vector2(8, 15 + bob), Vector2(15, 15 + bob), Color("#e0b56d"), 2.0)
+	# Backpack, body armor and the little exposed belly plate.
+	draw_colored_polygon(PackedVector2Array([Vector2(-15, -7 + bob), Vector2(-22, -2 + bob), Vector2(-20, 12 + bob), Vector2(-11, 14 + bob), Vector2(-9, -5 + bob)]), Color("#b56f48"))
+	draw_colored_polygon(PackedVector2Array([Vector2(-13, -11 + bob), Vector2(11, -11 + bob), Vector2(16, 0 + bob), Vector2(11, 13 + bob), Vector2(-11, 13 + bob), Vector2(-16, 0 + bob)]), Color("#d3a66c"))
+	draw_colored_polygon(PackedVector2Array([Vector2(-10, -8 + bob), Vector2(9, -8 + bob), Vector2(12, 1 + bob), Vector2(7, 9 + bob), Vector2(-7, 9 + bob), Vector2(-12, 1 + bob)]), Color("#f0c98b"))
+	draw_colored_polygon(PackedVector2Array([Vector2(-10, -8 + bob), Vector2(0, -13 + bob), Vector2(10, -8 + bob), Vector2(5, -2 + bob), Vector2(-7, -2 + bob)]), Color("#fff0c8"))
+	draw_rect(Rect2(Vector2(-4, 1 + bob), Vector2(8, 6)), Color("#5d7970"))
+	draw_line(Vector2(-9, 7 + bob), Vector2(9, 7 + bob), Color("#9b704d"), 2.0)
+	# Helmet with a wide, slightly ridiculous visor.
+	draw_colored_polygon(PackedVector2Array([Vector2(-13, -13 + bob), Vector2(-10, -23 + bob), Vector2(-3, -28 + bob), Vector2(8, -26 + bob), Vector2(14, -17 + bob), Vector2(12, -9 + bob), Vector2(-12, -9 + bob)]), Color("#647d78"))
+	draw_colored_polygon(PackedVector2Array([Vector2(-10, -17 + bob), Vector2(-5, -24 + bob), Vector2(7, -23 + bob), Vector2(11, -16 + bob), Vector2(7, -12 + bob), Vector2(-8, -12 + bob)]), Color("#d6e0c6"))
+	draw_colored_polygon(PackedVector2Array([Vector2(-8, -17 + bob), Vector2(8, -17 + bob), Vector2(6, -13 + bob), Vector2(-7, -13 + bob)]), Color("#354b50"))
+	draw_circle(Vector2(-4, -15 + bob), 1.4, Color("#f3c66e"))
+	draw_circle(Vector2(4, -15 + bob), 1.4, Color("#f3c66e"))
+	draw_line(Vector2(-9, -24 + bob), Vector2(5, -27 + bob), Color("#f2d18f"), 2.0)
+	# Tiny warning badge: serious equipment, questionable operator.
+	draw_circle(Vector2(0, 4 + bob), 3.2, Color("#d77d55"))
+	draw_line(Vector2(0, 2 + bob), Vector2(0, 6 + bob), Color("#fff0c8"), 1.2)
+	_draw_equipment()
+	
+func _draw_equipment() -> void:
+	var owned: Array[String] = []
+	for key in equipment.keys():
+		if int(equipment[key]) > 0:
+			owned.append(str(key))
+	var start_index := maxi(0, owned.size() - 8)
+	var shown := mini(8, owned.size())
+	for index in range(shown):
+		var item_index := start_index + index
+		var angle := -PI * 0.5 + TAU * float(index) / float(maxi(1, shown))
+		var radius := 39.0 if index % 2 == 0 else 46.0
+		var p := Vector2(cos(angle) * radius, sin(angle) * radius - 3.0)
+		_draw_equipment_piece(owned[item_index], p, 0.72)
+	if owned.size() > 8:
+		draw_circle(Vector2(0, -52), 8, Color("#f0c56f"))
+		draw_string(ThemeDB.fallback_font, Vector2(-4, -49), "+%d" % (owned.size() - 8), HORIZONTAL_ALIGNMENT_LEFT, -1, 9, Color("#303b3b"))
+
+func _draw_equipment_piece(item_id: String, p: Vector2, s: float) -> void:
+	var dark := Color("#3d4849")
+	var gold := Color("#e9bd68")
+	var cyan := Color("#75d4c3")
+	var red := Color("#df866b")
+	var purple := Color("#a991ca")
+	draw_circle(p + Vector2(0, 2), 11.0 * s, Color(0.0, 0.0, 0.0, 0.2))
+	match item_id:
+		"ember_core", "reactor_heart":
+			draw_colored_polygon(PackedVector2Array([p + Vector2(0,-12)*s,p + Vector2(8,-3)*s,p + Vector2(5,8)*s,p + Vector2(0,12)*s,p + Vector2(-7,5)*s,p + Vector2(-8,-4)*s]), red)
+			draw_colored_polygon(PackedVector2Array([p + Vector2(0,-7)*s,p + Vector2(4,0)*s,p + Vector2(0,6)*s,p + Vector2(-4,0)*s]), gold)
+		"blood_thread", "last_breath":
+			draw_circle(p, 8*s, red)
+			draw_circle(p + Vector2(-2,-2)*s, 2.5*s, Color("#ffd2ad"))
+		"storm_capacitor", "living_battery":
+			draw_rect(Rect2(p + Vector2(-7,-9)*s, Vector2(14,18)*s), purple if item_id == "storm_capacitor" else cyan)
+			draw_rect(Rect2(p + Vector2(-3,-12)*s, Vector2(6,3)*s), gold)
+			draw_line(p + Vector2(1,-5)*s, p + Vector2(-3,1)*s, Color.WHITE, 2*s)
+			draw_line(p + Vector2(-3,1)*s, p + Vector2(3,1)*s, Color.WHITE, 2*s)
+		"echo_chamber", "mirror_shard":
+			draw_arc(p, 8*s, 0.0, TAU, 24, cyan, 2*s)
+			draw_arc(p, 4*s, 0.0, TAU, 24, Color("#d9fff4"), 1.5*s)
+		"scrap_compass", "lucky_die":
+			draw_colored_polygon(PackedVector2Array([p+Vector2(0,-10)*s,p+Vector2(9,0)*s,p+Vector2(0,10)*s,p+Vector2(-9,0)*s]), gold if item_id == "scrap_compass" else red)
+			draw_line(p + Vector2(0,-5)*s, p + Vector2(3,4)*s, dark, 2*s)
+		"void_lens", "hungry_orbit":
+			draw_circle(p, 8*s, purple)
+			draw_circle(p, 4*s, Color("#343c52"))
+			draw_circle(p + Vector2(-1,-1)*s, 1.5*s, Color("#f4e3ff"))
+		"glass_cannon", "overclocked_barrel":
+			draw_colored_polygon(PackedVector2Array([p+Vector2(-9,-5)*s,p+Vector2(6,-7)*s,p+Vector2(11,0)*s,p+Vector2(6,7)*s,p+Vector2(-9,5)*s]), gold)
+			draw_rect(Rect2(p + Vector2(3,-3)*s, Vector2(8,6)*s), dark)
+		"kinetic_soles":
+			draw_colored_polygon(PackedVector2Array([p+Vector2(-8,-8)*s,p+Vector2(5,-8)*s,p+Vector2(8,7)*s,p+Vector2(-5,9)*s]), cyan)
+			draw_line(p + Vector2(-4,3)*s, p + Vector2(5,3)*s, Color.WHITE, 1.5*s)
+		"rust_crown":
+			draw_colored_polygon(PackedVector2Array([p+Vector2(-10,6)*s,p+Vector2(-8,-7)*s,p+Vector2(-2,0)*s,p+Vector2(2,-10)*s,p+Vector2(7,0)*s,p+Vector2(10,-6)*s,p+Vector2(9,7)*s]), gold)
+		"collector_mask":
+			draw_colored_polygon(PackedVector2Array([p+Vector2(-9,-6)*s,p+Vector2(9,-6)*s,p+Vector2(7,8)*s,p+Vector2(0,11)*s,p+Vector2(-7,8)*s]), Color("#d9d0b4"))
+			draw_circle(p + Vector2(-3,0)*s, 1.7*s, dark)
+			draw_circle(p + Vector2(3,0)*s, 1.7*s, dark)
+		"thunder_skin":
+			draw_colored_polygon(PackedVector2Array([p+Vector2(0,-11)*s,p+Vector2(4,-3)*s,p+Vector2(10,-4)*s,p+Vector2(5,2)*s,p+Vector2(8,9)*s,p+Vector2(0,5)*s,p+Vector2(-7,10)*s,p+Vector2(-4,2)*s,p+Vector2(-10,-3)*s,p+Vector2(-3,-3)*s]), gold)
+		"hunters_mark":
+			draw_arc(p, 9*s, 0.0, TAU, 24, red, 2*s)
+			draw_arc(p, 4*s, 0.0, TAU, 24, red, 1.5*s)
+			draw_line(p + Vector2(-12,0)*s, p + Vector2(12,0)*s, red, 1*s)
+		"mossy_plating":
+			draw_colored_polygon(PackedVector2Array([p+Vector2(0,-11)*s,p+Vector2(9,-5)*s,p+Vector2(7,6)*s,p+Vector2(0,11)*s,p+Vector2(-7,6)*s,p+Vector2(-9,-5)*s]), Color("#83a77c"))
+			draw_line(p + Vector2(-4,1)*s, p + Vector2(3,-4)*s, Color("#d5e5ad"), 2*s)

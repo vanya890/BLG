@@ -1,0 +1,21 @@
+extends Node2D
+
+var value := 1
+var target: Node2D
+var elapsed := 0.0
+
+func setup(p_target: Node2D) -> void:
+	target = p_target
+
+func _process(delta: float) -> void:
+	elapsed += delta
+	if is_instance_valid(target) and global_position.distance_to(target.global_position) < 170.0:
+		global_position = global_position.move_toward(target.global_position, 420.0 * delta)
+	queue_redraw()
+
+func _draw() -> void:
+	var bob := sin(elapsed * 4.0) * 2.0
+	draw_circle(Vector2(0, bob+2), 9, Color("#68b6dd", 0.12))
+	draw_colored_polygon(PackedVector2Array([Vector2(0,-8+bob),Vector2(7,-1+bob),Vector2(5,6+bob),Vector2(0,9+bob),Vector2(-6,4+bob),Vector2(-7,-2+bob)]), Color("#3c7f94"))
+	draw_colored_polygon(PackedVector2Array([Vector2(0,-6+bob),Vector2(5,-1+bob),Vector2(3,4+bob),Vector2(0,6+bob),Vector2(-4,2+bob),Vector2(-5,-2+bob)]), Color("#87d3e2"))
+	draw_colored_polygon(PackedVector2Array([Vector2(0,-6+bob),Vector2(5,-1+bob),Vector2(0,0+bob),Vector2(-5,-2+bob)]), Color("#d8f6df"))

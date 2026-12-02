@@ -1,0 +1,1779 @@
+extends Node2D
+
+const PlayerScript = preload("res://scripts/player.gd")
+const EnemyScript = preload("res://scripts/enemy.gd")
+const ProjectileScript = preload("res://scripts/projectile.gd")
+const OrbScript = preload("res://scripts/xp_orb.gd")
+const ItemCatalog = preload("res://scripts/item_catalog.gd")
+const ArenaScript = preload("res://scripts/arena.gd")
+const ItemIconScript = preload("res://scripts/item_icon.gd")
+const RUN_SAVE_PATH := "user://last_run.cfg"
+const SETTINGS_PATH := "user://settings.cfg"
+
+const UPGRADES: Array[Dictionary] = [
+	{"id":"damage", "title":"Калибр побольше", "description":"+1.5 урона всем снарядам", "rarity":"Обычное"},
+	{"id":"speed", "title":"Лёгкие ботинки", "description":"+15% скорость передвижения", "rarity":"Обычное"},
+	{"id":"rate", "title":"Быстрый затвор", "description":"Атаки на 15% быстрее", "rarity":"Обычное"},
+	{"id":"health", "title":"Запас прочности", "description":"+25 максимального здоровья", "rarity":"Обычное"},
+	{"id":"magnet", "title":"Магнитный модуль", "description":"+45% радиус притяжения опыта", "rarity":"Редкое"},
+	{"id":"dodge", "title":"Фазовый привод", "description":"+7% шанс уклонения от удара", "rarity":"Редкое"},
+	{"id":"harvest", "title":"Экстрактор", "description":"+25% материалов с убийств и за досрочное завершение", "rarity":"Обычное"},
+	{"id":"lifesteal", "title":"Кровавый контур", "description":"+0.5 здоровья за убийство", "rarity":"Эпическое"},
+	{"id":"multishot", "title":"Раздвоенный ствол", "description":"+1 дополнительный снаряд", "rarity":"Редкое"},
+	{"id":"armor", "title":"Бронепластины", "description":"Снижение контактного урона на 20%", "rarity":"Редкое"},
+	{"id":"regen", "title":"Нанорегенерация", "description":"Восстановление 1 здоровья в секунду", "rarity":"Редкое"},
+	{"id":"crit", "title":"Прицельный чип", "description":"+8% шанс критического урона", "rarity":"Редкое"},
+	{"id":"drone", "title":"Боевой дрон", "description":"Автоматический дополнительный выстрел", "rarity":"Эпическое"}
+]
+
+var world: Node2D
+var player: CharacterBody2D
+var enemies: Node2D
+var projectiles: Node2D
+var orbs: Node2D
+var canvas: CanvasLayer
+var ui_root: Control
+var timer_label: Label
+var stats_label: Label
+var hp_label: Label
+var xp_label: Label
+var xp_bar: ProgressBar
+var wave_label: Label
+var weapon_label: Label
+var wave_banner: Label
+
+var elapsed := 0.0
+var wave := 1
+var wave_time := 0.0
+var wave_duration := 35.0
+var intermission := 0.0
+var spawn_timer := 0.8
+var attack_timer := 0.4
+var contact_timer := 0.0
+var player_hp := 100.0
+var max_hp := 100.0
+var damage := 1.0
+var attack_interval := 0.7
+var xp_magnet := 170.0
+var armor := 0.0
+var dodge_chance := 0.0
+var harvest_multiplier := 1.0
+var lifesteal := 0.0
+var regen := 0.0
+var crit_chance := 0.05
+var multishot := 1
+var drone_level := 0
+var level := 1
+var xp := 0
+var xp_to_next := 5
+var kills := 0
+var bosses_killed := 0
+var level_up_active := false
+var game_over := false
+var boss_spawned_this_wave := false
+var weapon_mode := 0
+var volley_index := 0
+var wave_enemies_spawned := 0
+var wave_kill_target := 0
+var banner_timer := 0.0
+var bot_enabled := false
+var bot_report_timer := 0.0
+var bot_run_started_at := ""
+var bot_upgrade_history: Array[String] = []
+var bot_damage_taken := 0.0
+var bot_last_hp := 100.0
+var bot_seed := 0
+var materials := 0
+var shop_active := false
+var shop_panel: PanelContainer
+var shop_summary_label: Label
+var shop_reroll_button: Button
+var shop_offers: Array[Dictionary] = []
+var shop_reroll_count := 0
+var shop_reroll_cost := 3
+var menu_active := false
+var pause_active := false
+var main_menu_panel: PanelContainer
+var pause_panel: PanelContainer
+var inventory_active := false
+var inventory_panel: PanelContainer
+var inventory: Dictionary = {}
+var item_event_counts: Dictionary = {}
+var item_cooldowns: Dictionary = {}
+var item_kills_this_wave := 0
+var item_low_health_used := false
+var artifact_damage_multiplier := 0.0
+var artifact_attack_speed_multiplier := 0.0
+var artifact_move_speed_multiplier := 0.0
+var artifact_luck := 0.0
+var periodic_item_clock := 0.0
+var player_base_move_speed := 260.0
+var settings_panel: PanelContainer
+var inventory_strip: HBoxContainer
+var master_volume := 0.8
+var fullscreen_enabled := false
+
+# Automated test harness configuration (provided by test_runner.ps1).
+var test_enabled := false
+var test_start_condition := "ready"
+var test_end_condition := "duration"
+var test_target_value := 30.0
+var test_started := false
+var test_start_elapsed := 0.0
+var test_result_path := ""
+var test_finish_guard := false
+
+
+func _ready() -> void:
+	process_mode = Node.PROCESS_MODE_ALWAYS
+	test_enabled = OS.get_environment("TEST_ENABLED") == "1"
+	test_start_condition = OS.get_environment("TEST_START") if not OS.get_environment("TEST_START").is_empty() else "ready"
+	test_end_condition = OS.get_environment("TEST_END") if not OS.get_environment("TEST_END").is_empty() else "duration"
+	test_target_value = maxf(1.0, float(OS.get_environment("TEST_TARGET")) if not OS.get_environment("TEST_TARGET").is_empty() else 30.0)
+	test_result_path = OS.get_environment("TEST_RESULT_PATH")
+	var configured_seed := int(OS.get_environment("TEST_SEED"))
+	if test_enabled and configured_seed > 0:
+		seed(configured_seed)
+		bot_seed = configured_seed
+	else:
+		randomize()
+		bot_seed = randi()
+	bot_run_started_at = Time.get_datetime_string_from_system()
+	bot_enabled = OS.get_cmdline_user_args().has("--bot") or OS.get_environment("BOT_ENABLED") == "1"
+	_load_settings()
+	_create_world()
+	_create_hud()
+	if bot_enabled:
+		_start_wave()
+	elif OS.get_cmdline_user_args().has("--continue") and _has_saved_run():
+		_continue_saved_run()
+	else:
+		_show_main_menu()
+	_update_hud()
+	_mark_test_start("ready")
+
+
+func _process(delta: float) -> void:
+	if level_up_active or game_over or shop_active or menu_active or pause_active or inventory_active:
+		return
+	elapsed += delta
+	if intermission > 0.0:
+		intermission = maxf(0.0, intermission - delta)
+		if bot_enabled:
+			_bot_intermission_update()
+		_collect_xp()
+		if intermission <= 0.0:
+			_start_wave()
+		_update_hud()
+		_check_test_end()
+		return
+	wave_time += delta
+	banner_timer = maxf(0.0, banner_timer - delta)
+	if is_instance_valid(wave_banner):
+		wave_banner.visible = banner_timer > 0.0
+	if bot_enabled:
+		_bot_update(delta)
+	if regen > 0.0:
+		player_hp = minf(max_hp, player_hp + regen * delta)
+	periodic_item_clock += delta
+	_trigger_items("periodic", {"delta": delta})
+	if not item_low_health_used and player_hp <= max_hp * 0.25:
+		_trigger_items("low_health", {})
+	spawn_timer -= delta
+	attack_timer -= delta
+	if spawn_timer <= 0.0 and wave_enemies_spawned < wave_kill_target:
+		_spawn_enemy()
+		spawn_timer = maxf(0.28, 1.05 - wave * 0.035)
+	if attack_timer <= 0.0:
+		_fire_weapon()
+		attack_timer = attack_interval / maxf(0.25, 1.0 + artifact_attack_speed_multiplier)
+	if drone_level > 0 and int(elapsed * 2.0) % 2 == 0 and fposmod(elapsed, 0.5) < delta:
+		_fire_drone()
+	_update_contact_damage(delta)
+	bot_damage_taken += maxf(0.0, bot_last_hp - player_hp)
+	bot_last_hp = player_hp
+	_collect_xp()
+	if bot_enabled:
+		bot_report_timer += delta
+		if bot_report_timer >= 5.0:
+			bot_report_timer = 0.0
+			_write_bot_report(false)
+	_check_wave_complete()
+	_update_hud()
+	_check_test_end()
+
+
+func _create_world() -> void:
+	world = Node2D.new()
+	world.name = "World"
+	world.process_mode = Node.PROCESS_MODE_PAUSABLE
+	add_child(world)
+	var arena := ArenaScript.new()
+	arena.name = "Arena"
+	world.add_child(arena)
+	enemies = Node2D.new()
+	enemies.name = "Enemies"
+	world.add_child(enemies)
+	projectiles = Node2D.new()
+	projectiles.name = "Projectiles"
+	world.add_child(projectiles)
+	orbs = Node2D.new()
+	orbs.name = "Experience"
+	world.add_child(orbs)
+	player = PlayerScript.new()
+	player_base_move_speed = player.move_speed
+	player.name = "Player"
+	player.collision_layer = 1
+	player.collision_mask = 0
+	world.add_child(player)
+	var camera := Camera2D.new()
+	camera.name = "Camera2D"
+	camera.position_smoothing_enabled = true
+	camera.position_smoothing_speed = 6.0
+	player.add_child(camera)
+	camera.make_current()
+
+
+func _create_hud() -> void:
+	canvas = CanvasLayer.new()
+	canvas.name = "HUD"
+	canvas.process_mode = Node.PROCESS_MODE_ALWAYS
+	add_child(canvas)
+	ui_root = Control.new()
+	ui_root.name = "UIRoot"
+	ui_root.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	ui_root.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	ui_root.theme = _build_game_theme()
+	canvas.add_child(ui_root)
+	var panel := PanelContainer.new()
+	panel.position = Vector2(24, 22)
+	panel.custom_minimum_size = Vector2(365, 236)
+	panel.add_theme_stylebox_override("panel", _panel_style(Color("#26363a"), Color("#d5a85e")))
+	ui_root.add_child(panel)
+	var stack := VBoxContainer.new()
+	stack.add_theme_constant_override("separation", 5)
+	panel.add_child(stack)
+	var title := Label.new()
+	title.text = "LAST STAND"
+	title.add_theme_font_size_override("font_size", 25)
+	title.add_theme_color_override("font_color", Color("#f5ead5"))
+	stack.add_child(title)
+	var subtitle := Label.new()
+	subtitle.text = "WAVE SURVIVAL  /  EARLY BUILD"
+	subtitle.add_theme_font_size_override("font_size", 10)
+	subtitle.add_theme_color_override("font_color", Color("#e8b96d"))
+	stack.add_child(subtitle)
+	wave_label = Label.new()
+	wave_label.add_theme_font_size_override("font_size", 19)
+	wave_label.add_theme_color_override("font_color", Color("#f2c56f"))
+	stack.add_child(wave_label)
+	timer_label = Label.new()
+	timer_label.add_theme_font_size_override("font_size", 18)
+	stack.add_child(timer_label)
+	stats_label = Label.new()
+	stats_label.add_theme_font_size_override("font_size", 12)
+	stats_label.add_theme_color_override("font_color", Color("#d4d0bf"))
+	stack.add_child(stats_label)
+	hp_label = Label.new()
+	hp_label.add_theme_font_size_override("font_size", 12)
+	hp_label.add_theme_color_override("font_color", Color("#e78d79"))
+	stack.add_child(hp_label)
+	xp_bar = ProgressBar.new()
+	xp_bar.custom_minimum_size = Vector2(0, 12)
+	xp_bar.show_percentage = false
+	stack.add_child(xp_bar)
+	xp_label = Label.new()
+	xp_label.add_theme_font_size_override("font_size", 11)
+	xp_label.add_theme_color_override("font_color", Color("#8ec9d3"))
+	stack.add_child(xp_label)
+	weapon_label = Label.new()
+	weapon_label.add_theme_font_size_override("font_size", 11)
+	weapon_label.add_theme_color_override("font_color", Color("#9ed9c9"))
+	stack.add_child(weapon_label)
+	wave_banner = Label.new()
+	wave_banner.position = Vector2(0, 45)
+	wave_banner.size = Vector2(1280, 60)
+	wave_banner.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	wave_banner.add_theme_font_size_override("font_size", 30)
+	wave_banner.add_theme_color_override("font_color", Color("#f2c56f"))
+	ui_root.add_child(wave_banner)
+	var controls := Label.new()
+	controls.text = "WASD / стрелки — движение  •  Автоатака  •  Выбор оружия: 1 / 2 / 3"
+	controls.position = Vector2(26, 270)
+	controls.add_theme_font_size_override("font_size", 11)
+	controls.add_theme_color_override("font_color", Color("#a7ada2"))
+	ui_root.add_child(controls)
+	var inventory_hint := Label.new()
+	inventory_hint.text = "I  СНАРЯЖЕНИЕ"
+	inventory_hint.position = Vector2(24, 610)
+	inventory_hint.add_theme_font_size_override("font_size", 11)
+	inventory_hint.add_theme_color_override("font_color", Color("#e5c27e"))
+	ui_root.add_child(inventory_hint)
+	inventory_strip = HBoxContainer.new()
+	inventory_strip.position = Vector2(24, 632)
+	inventory_strip.add_theme_constant_override("separation", 6)
+	ui_root.add_child(inventory_strip)
+	_refresh_inventory_strip()
+
+
+func _build_game_theme() -> Theme:
+	var game_theme := Theme.new()
+	game_theme.default_font_size = 14
+	game_theme.set_color("font_color", "Label", Color("#f0e5cf"))
+	game_theme.set_font_size("font_size", "Label", 14)
+	game_theme.set_color("font_color", "Button", Color("#f8ecd5"))
+	game_theme.set_color("font_hover_color", "Button", Color("#fff7e7"))
+	game_theme.set_color("font_pressed_color", "Button", Color("#fff7e7"))
+	game_theme.set_color("font_disabled_color", "Button", Color("#9b9b8e"))
+	game_theme.set_stylebox("normal", "Button", _button_style(Color("#43534f"), Color("#75877a")))
+	game_theme.set_stylebox("hover", "Button", _button_style(Color("#586a5d"), Color("#e4bd70")))
+	game_theme.set_stylebox("pressed", "Button", _button_style(Color("#34433f"), Color("#e4bd70")))
+	game_theme.set_stylebox("disabled", "Button", _button_style(Color("#303b3a"), Color("#53605b")))
+	var bar_bg := StyleBoxFlat.new()
+	bar_bg.bg_color = Color("#28373a")
+	bar_bg.set_corner_radius_all(6)
+	var bar_fill := StyleBoxFlat.new()
+	bar_fill.bg_color = Color("#d77c69")
+	bar_fill.set_corner_radius_all(6)
+	game_theme.set_stylebox("background", "ProgressBar", bar_bg)
+	game_theme.set_stylebox("fill", "ProgressBar", bar_fill)
+	return game_theme
+
+
+func _button_style(fill: Color, outline: Color) -> StyleBoxFlat:
+	var style := StyleBoxFlat.new()
+	style.bg_color = fill
+	style.border_color = outline
+	style.set_border_width_all(1)
+	style.set_corner_radius_all(9)
+	style.content_margin_left = 12
+	style.content_margin_right = 12
+	style.content_margin_top = 7
+	style.content_margin_bottom = 7
+	return style
+
+
+func _refresh_inventory_strip() -> void:
+	if not is_instance_valid(inventory_strip):
+		return
+	for child in inventory_strip.get_children():
+		child.queue_free()
+	var keys: Array[String] = []
+	for item_id in inventory.keys():
+		if int(inventory[item_id]) > 0:
+			keys.append(str(item_id))
+	var start_index := maxi(0, keys.size() - 8)
+	for index in range(start_index, keys.size()):
+		var item_id := keys[index]
+		var icon := ItemIconScript.new()
+		icon.item_id = item_id
+		icon.stack_count = int(inventory[item_id])
+		icon.icon_size = 42.0
+		icon.tooltip_text = str(_get_any_item_definition(item_id).get("title", item_id))
+		inventory_strip.add_child(icon)
+	if start_index > 0:
+		var overflow := Label.new()
+		overflow.text = "+%d" % start_index
+		overflow.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
+		inventory_strip.add_child(overflow)
+
+
+func _refresh_player_equipment() -> void:
+	if is_instance_valid(player) and player.has_method("set_equipment"):
+		player.set_equipment(inventory)
+	_refresh_inventory_strip()
+
+
+func _toggle_inventory() -> void:
+	if inventory_active:
+		_close_inventory()
+		return
+	inventory_active = true
+	get_tree().paused = true
+	inventory_panel = PanelContainer.new()
+	inventory_panel.process_mode = Node.PROCESS_MODE_ALWAYS
+	inventory_panel.position = get_viewport_rect().size * 0.5 - Vector2(330, 235)
+	inventory_panel.custom_minimum_size = Vector2(660, 470)
+	inventory_panel.add_theme_stylebox_override("panel", _panel_style(Color("#303b3a"), Color("#d6ad68")))
+	ui_root.add_child(inventory_panel)
+	var stack := VBoxContainer.new()
+	stack.add_theme_constant_override("separation", 10)
+	inventory_panel.add_child(stack)
+	var heading := Label.new()
+	heading.text = "РЮКЗАК МЕХАНИКА  •  %d ПРЕДМЕТОВ" % inventory.size()
+	heading.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	heading.add_theme_font_size_override("font_size", 21)
+	heading.add_theme_color_override("font_color", Color("#f1c979"))
+	stack.add_child(heading)
+	var grid := GridContainer.new()
+	grid.columns = 5
+	grid.add_theme_constant_override("h_separation", 12)
+	grid.add_theme_constant_override("v_separation", 12)
+	stack.add_child(grid)
+	var keys: Array[String] = []
+	for item_id in inventory.keys():
+		if int(inventory[item_id]) > 0:
+			keys.append(str(item_id))
+	keys.sort()
+	for item_id in keys:
+		var definition := _get_any_item_definition(item_id)
+		var tile := VBoxContainer.new()
+		tile.custom_minimum_size = Vector2(112, 78)
+		tile.add_theme_constant_override("separation", 3)
+		var icon := ItemIconScript.new()
+		icon.item_id = item_id
+		icon.stack_count = int(inventory[item_id])
+		icon.icon_size = 48.0
+		tile.add_child(icon)
+		var name_label := Label.new()
+		name_label.text = str(definition.get("title", item_id))
+		name_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+		name_label.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+		name_label.add_theme_font_size_override("font_size", 9)
+		tile.add_child(name_label)
+		grid.add_child(tile)
+	if keys.is_empty():
+		var empty := Label.new()
+		empty.text = "Пока пусто. Даже карманы целы."
+		empty.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+		stack.add_child(empty)
+	var close_button := Button.new()
+	close_button.text = "ЗАКРЫТЬ  [I]"
+	close_button.custom_minimum_size = Vector2(0, 40)
+	close_button.pressed.connect(_close_inventory)
+	stack.add_child(close_button)
+
+
+func _close_inventory() -> void:
+	if is_instance_valid(inventory_panel):
+		inventory_panel.queue_free()
+	inventory_active = false
+	get_tree().paused = false
+
+
+func _panel_style(background: Color, border: Color) -> StyleBoxFlat:
+	var style := StyleBoxFlat.new()
+	style.bg_color = background
+	style.bg_color.a = 0.97
+	style.border_color = border
+	style.set_border_width_all(2)
+	style.set_corner_radius_all(14)
+	style.content_margin_left = 20
+	style.content_margin_right = 20
+	style.content_margin_top = 16
+	style.content_margin_bottom = 16
+	return style
+
+
+func _start_wave() -> void:
+	_mark_test_start("first_wave")
+	item_kills_this_wave = 0
+	item_low_health_used = false
+	wave_time = 0.0
+	spawn_timer = 0.65
+	boss_spawned_this_wave = false
+	wave_enemies_spawned = 0
+	wave_kill_target = 12 + wave * 5
+	banner_timer = 3.0
+	wave_banner.text = "ВОЛНА %d" % wave
+	wave_banner.visible = true
+	_save_run_checkpoint()
+	if wave % 5 == 0:
+		wave_banner.text += "  •  БОСС ПРИБЛИЖАЕТСЯ"
+
+
+func _spawn_enemy() -> void:
+	var angle := randf() * TAU
+	var spawn_position := player.global_position + Vector2.RIGHT.rotated(angle) * randf_range(540, 640)
+	var kind := "grunt"
+	if wave % 5 == 0 and not boss_spawned_this_wave:
+		kind = "boss"
+		boss_spawned_this_wave = true
+	elif wave >= 3 and randf() < 0.22:
+		kind = "tank"
+	elif wave >= 2 and randf() < 0.32:
+		kind = "runner"
+	var health_scale := 1.0 + wave * 0.17
+	var speed_scale := 1.0 + wave * 0.025
+	var hp := 3.0 * health_scale
+	var speed := 68.0 * speed_scale
+	if kind == "runner":
+		hp *= 0.65
+		speed *= 1.8
+	elif kind == "tank":
+		hp *= 3.8
+		speed *= 0.58
+	elif kind == "boss":
+		hp *= 30.0
+		speed *= 0.62
+	var enemy := EnemyScript.new()
+	enemies.add_child(enemy)
+	enemy.global_position = spawn_position
+	enemy.setup(player, hp, speed, kind, wave)
+	enemy.died.connect(_on_enemy_died)
+	wave_enemies_spawned += 1
+	if kind == "boss":
+		_check_test_end("boss_spawn")
+
+
+func _fire_weapon() -> void:
+	var nearest: Node2D
+	var boss_target: Node2D
+	var nearest_distance := INF
+	for enemy in enemies.get_children():
+		var distance := player.global_position.distance_squared_to(enemy.global_position)
+		if enemy.get("enemy_kind") == "boss":
+			boss_target = enemy
+		if distance < nearest_distance:
+			nearest_distance = distance
+			nearest = enemy
+	if is_instance_valid(boss_target):
+		nearest = boss_target
+	if not is_instance_valid(nearest):
+		return
+	var direction := player.global_position.direction_to(nearest.global_position)
+	var count := multishot
+	var spread := 0.12
+	if weapon_mode == 1:
+		count += 2
+		spread = 0.22
+	elif weapon_mode == 2:
+		count = maxi(1, count - 1)
+		spread = 0.0
+	for i in range(count):
+		var offset: float
+		if count % 2 == 0:
+			# Even volleys always retain one projectile on the exact aim line.
+			offset = (float(i) - float(count) * 0.5) * spread
+			if volley_index % 2 == 1:
+				offset = -offset
+		else:
+			offset = (float(i) - float(count - 1) * 0.5) * spread
+		_spawn_projectile(direction.rotated(offset), weapon_mode)
+	volley_index += 1
+	_trigger_items("on_volley", {"direction": direction, "mode": weapon_mode})
+
+
+func _spawn_projectile(direction: Vector2, mode: int) -> void:
+	var projectile := ProjectileScript.new()
+	projectiles.add_child(projectile)
+	projectile.global_position = player.global_position
+	var shot_damage := damage * (1.0 + artifact_damage_multiplier)
+	if mode == 2:
+		shot_damage *= 2.4
+	var was_critical := randf() < minf(0.85, crit_chance + artifact_luck * 0.001)
+	if was_critical:
+		shot_damage *= 2.0
+	projectile.configure(direction, shot_damage, was_critical)
+	projectile.hit_enemy.connect(_on_projectile_hit)
+	if mode == 2:
+		projectile.speed = 430.0
+		projectile.scale = Vector2(1.7, 1.7)
+
+
+func _fire_drone() -> void:
+	var nearest: Node2D
+	var nearest_distance := INF
+	for enemy in enemies.get_children():
+		var distance := player.global_position.distance_squared_to(enemy.global_position)
+		if distance < nearest_distance:
+			nearest_distance = distance
+			nearest = enemy
+	if is_instance_valid(nearest):
+		_spawn_projectile(player.global_position.direction_to(nearest.global_position), 0)
+
+
+func _on_enemy_died(world_position: Vector2, xp_value: int) -> void:
+	kills += 1
+	var material_reward := 1
+	if xp_value >= 8:
+		bosses_killed += 1
+		material_reward = 12
+	elif xp_value >= 3:
+		material_reward = 2
+	materials += maxi(1, int(round(float(material_reward) * harvest_multiplier)))
+	item_kills_this_wave += 1
+	_trigger_items("on_kill", {"position": world_position})
+	if lifesteal > 0.0:
+		player_hp = minf(max_hp, player_hp + lifesteal)
+	var orb := OrbScript.new()
+	orbs.add_child(orb)
+	orb.global_position = world_position
+	orb.value = xp_value
+	orb.setup(player)
+	_mark_test_start("first_kill")
+	_check_test_end("first_kill")
+
+
+func _update_contact_damage(delta: float) -> void:
+	contact_timer -= delta
+	if contact_timer > 0.0:
+		return
+	for enemy in enemies.get_children():
+		var radius := 1250.0 if enemy.get("enemy_kind") == "boss" else 850.0
+		if player.global_position.distance_squared_to(enemy.global_position) < radius:
+			if randf() < dodge_chance:
+				_trigger_items("on_dodge", {"position": enemy.global_position})
+				contact_timer = 0.25
+				return
+			var hit := 8.0 * (1.0 - armor)
+			if enemy.get("enemy_kind") == "boss":
+				hit *= 1.8
+			player_hp = maxf(0.0, player_hp - hit)
+			contact_timer = 0.75
+			if player_hp <= 0.0:
+				_show_game_over()
+			return
+
+
+func _collect_xp() -> void:
+	for orb in orbs.get_children():
+		if orb.global_position.distance_squared_to(player.global_position) <= xp_magnet * xp_magnet:
+			orb.global_position = orb.global_position.move_toward(player.global_position, 420.0 * get_process_delta_time())
+		if orb.global_position.distance_squared_to(player.global_position) <= 625.0:
+			xp += orb.value
+			orb.queue_free()
+			if xp >= xp_to_next and not level_up_active:
+				_show_level_up()
+				return
+
+
+func _check_wave_complete() -> void:
+	var all_enemies_defeated := wave_enemies_spawned >= wave_kill_target and enemies.get_child_count() == 0
+	if not all_enemies_defeated and wave_time < wave_duration:
+		return
+	_finish_wave()
+
+
+func _finish_wave() -> void:
+	if intermission > 0.0:
+		return
+	# The timer is authoritative: survivors do not leak into the next wave.
+	for enemy in enemies.get_children():
+		enemy.queue_free()
+	for projectile in projectiles.get_children():
+		projectile.queue_free()
+	intermission = 0.0
+	wave += 1
+	wave_enemies_spawned = 0
+	wave_kill_target = 0
+	player.bot_direction = Vector2.ZERO
+	wave_banner.text = "ВОЛНА ЗАВЕРШЕНА  •  ПЕРЕДЫШКА 7 СЕК."
+	wave_banner.visible = true
+	banner_timer = 3.0
+	player_hp = minf(max_hp, player_hp + 12.0)
+	var harvest_bonus := maxi(0, int(ceil((wave_duration - wave_time) * 0.12 * harvest_multiplier)))
+	materials += harvest_bonus
+	if _check_test_end("wave"):
+		return
+	_open_shop(harvest_bonus)
+
+
+func _open_shop(harvest_bonus: int) -> void:
+	shop_active = true
+	shop_reroll_count = 0
+	shop_reroll_cost = 3
+	shop_offers.clear()
+	var pool := _build_shop_pool()
+	pool.shuffle()
+	for index in range(mini(4, pool.size())):
+		var offer: Dictionary = pool[index]
+		var rarity_cost := 0
+		match str(offer["rarity"]):
+			"Редкое": rarity_cost = 3
+			"Эпическое": rarity_cost = 6
+		offer["cost"] = 5 + wave + rarity_cost
+		offer["bought"] = false
+		shop_offers.append(offer)
+	get_tree().paused = true
+	shop_panel = PanelContainer.new()
+	shop_panel.position = get_viewport_rect().size * 0.5 - Vector2(280, 245)
+	shop_panel.custom_minimum_size = Vector2(560, 490)
+	shop_panel.add_theme_stylebox_override("panel", _panel_style(Color("#303b3a"), Color("#e6b85c")))
+	ui_root.add_child(shop_panel)
+	var stack := VBoxContainer.new()
+	stack.add_theme_constant_override("separation", 10)
+	shop_panel.add_child(stack)
+	var title := Label.new()
+	title.text = "ЛАВКА МЕХАНИКА  •  ПЕРЕД ВОЛНОЙ %d" % wave
+	title.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	title.add_theme_font_size_override("font_size", 21)
+	title.add_theme_color_override("font_color", Color("#f2c56f"))
+	stack.add_child(title)
+	shop_summary_label = Label.new()
+	shop_summary_label.text = "Материалы: %d   •   Бонус за раннее завершение: +%d" % [materials, harvest_bonus]
+	shop_summary_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	shop_summary_label.add_theme_color_override("font_color", Color("#9ed9c9"))
+	stack.add_child(shop_summary_label)
+	var offer_list := VBoxContainer.new()
+	offer_list.name = "OfferList"
+	offer_list.add_theme_constant_override("separation", 7)
+	stack.add_child(offer_list)
+	var footer := HBoxContainer.new()
+	footer.add_theme_constant_override("separation", 10)
+	stack.add_child(footer)
+	shop_reroll_button = Button.new()
+	shop_reroll_button.custom_minimum_size = Vector2(210, 42)
+	shop_reroll_button.pressed.connect(_reroll_shop)
+	footer.add_child(shop_reroll_button)
+	var continue_button := Button.new()
+	continue_button.text = "НАЧАТЬ ВОЛНУ"
+	continue_button.custom_minimum_size = Vector2(300, 42)
+	continue_button.pressed.connect(_close_shop)
+	footer.add_child(continue_button)
+	_refresh_shop_ui()
+	if bot_enabled:
+		get_tree().create_timer(0.55, true, false, true).timeout.connect(_bot_shop_turn)
+	_check_test_end("shop")
+
+
+func _refresh_shop_ui() -> void:
+	if not is_instance_valid(shop_panel):
+		return
+	var stack := shop_panel.get_child(0) as VBoxContainer
+	shop_summary_label.text = "МАТЕРИАЛЫ: %d   •   ПЕРЕБРОС: %d" % [materials, shop_reroll_cost]
+	var offer_list := stack.get_node("OfferList") as VBoxContainer
+	for child in offer_list.get_children():
+		child.queue_free()
+	for index in range(shop_offers.size()):
+		var offer: Dictionary = shop_offers[index]
+		var button := Button.new()
+		var bought := bool(offer.get("bought", false))
+		button.text = ""
+		button.custom_minimum_size = Vector2(510, 76)
+		button.disabled = bought or materials < int(offer["cost"])
+		var rarity_color := Color("#d4b16d")
+		match str(offer["rarity"]):
+			"Редкое": rarity_color = Color("#82c7bb")
+			"Эпическое": rarity_color = Color("#b39bd4")
+		button.add_theme_stylebox_override("normal", _button_style(Color("#3a4847"), rarity_color))
+		button.add_theme_stylebox_override("hover", _button_style(Color("#4b5c55"), rarity_color.lightened(0.2)))
+		button.add_theme_stylebox_override("disabled", _button_style(Color("#303a39"), Color("#59625c")))
+		var row := HBoxContainer.new()
+		row.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+		row.offset_left = 10
+		row.offset_right = -10
+		row.offset_top = 3
+		row.offset_bottom = -3
+		row.add_theme_constant_override("separation", 12)
+		button.add_child(row)
+		var icon := ItemIconScript.new()
+		icon.item_id = str(offer["id"])
+		icon.icon_size = 54.0
+		row.add_child(icon)
+		var details := VBoxContainer.new()
+		details.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		details.add_theme_constant_override("separation", 2)
+		row.add_child(details)
+		var title_label := Label.new()
+		title_label.text = "%s  •  %s" % ["КУПЛЕНО" if bought else str(offer["rarity"]).to_upper(), str(offer["title"])]
+		title_label.add_theme_color_override("font_color", rarity_color)
+		title_label.add_theme_font_size_override("font_size", 13)
+		details.add_child(title_label)
+		var description_label := Label.new()
+		description_label.text = str(offer["description"])
+		description_label.add_theme_font_size_override("font_size", 10)
+		description_label.add_theme_color_override("font_color", Color("#d1d1c2"))
+		details.add_child(description_label)
+		var cost_label := Label.new()
+		cost_label.text = "%d МАТЕРИАЛОВ" % int(offer["cost"])
+		cost_label.add_theme_color_override("font_color", Color("#f0c979"))
+		cost_label.add_theme_font_size_override("font_size", 10)
+		details.add_child(cost_label)
+		button.pressed.connect(_buy_shop_item.bind(index))
+		offer_list.add_child(button)
+	shop_reroll_button.text = "ОБНОВИТЬ ПРЕДЛОЖЕНИЯ  •  %d" % shop_reroll_cost
+	shop_reroll_button.disabled = materials < shop_reroll_cost
+
+
+func _buy_shop_item(index: int) -> void:
+	if index < 0 or index >= shop_offers.size():
+		return
+	var offer: Dictionary = shop_offers[index]
+	var cost := int(offer["cost"])
+	if bool(offer.get("bought", false)) or materials < cost:
+		return
+	materials -= cost
+	offer["bought"] = true
+	shop_offers[index] = offer
+	_apply_shop_upgrade(str(offer["id"]))
+	_refresh_shop_ui()
+	_update_hud()
+
+
+func _apply_shop_upgrade(upgrade_id: String) -> void:
+	var artifact := _get_item_definition(upgrade_id)
+	if not artifact.is_empty():
+		var owned := int(inventory.get(upgrade_id, 0))
+		if owned >= int(artifact.get("max_stack", 99)):
+			return
+		inventory[upgrade_id] = owned + 1
+		bot_upgrade_history.append(upgrade_id)
+		_recalculate_artifact_bonuses()
+		_refresh_player_equipment()
+		return
+	bot_upgrade_history.append(upgrade_id)
+	inventory[upgrade_id] = int(inventory.get(upgrade_id, 0)) + 1
+	match upgrade_id:
+		"damage": damage += 1.0
+		"speed":
+			player_base_move_speed *= 1.10
+			player.move_speed = player_base_move_speed * (1.0 + artifact_move_speed_multiplier)
+		"rate": attack_interval *= 0.90
+		"health":
+			max_hp += 20.0
+			player_hp = minf(max_hp, player_hp + 20.0)
+		"magnet": xp_magnet *= 1.30
+		"dodge": dodge_chance = minf(0.55, dodge_chance + 0.07)
+		"harvest": harvest_multiplier *= 1.25
+		"lifesteal": lifesteal += 0.5
+		"multishot": multishot += 1
+		"armor": armor = minf(0.65, armor + 0.12)
+		"regen": regen += 0.7
+		"crit": crit_chance = minf(0.60, crit_chance + 0.06)
+		"drone": drone_level += 1
+	_refresh_player_equipment()
+
+
+func _reroll_shop() -> void:
+	if materials < shop_reroll_cost:
+		return
+	materials -= shop_reroll_cost
+	shop_reroll_count += 1
+	shop_reroll_cost += 2
+	var pool := _build_shop_pool()
+	pool.shuffle()
+	shop_offers.clear()
+	for index in range(mini(4, pool.size())):
+		var offer: Dictionary = pool[index]
+		var rarity_cost := 0
+		match str(offer["rarity"]):
+			"Редкое": rarity_cost = 3
+			"Эпическое": rarity_cost = 6
+		offer["cost"] = 5 + wave + rarity_cost + shop_reroll_count
+		offer["bought"] = false
+		shop_offers.append(offer)
+	_refresh_shop_ui()
+	_update_hud()
+
+
+func _bot_shop_turn() -> void:
+	if not shop_active or not bot_enabled:
+		return
+	var purchases := 0
+	while purchases < shop_offers.size():
+		var best_index := -1
+		var best_score := -INF
+		for index in range(shop_offers.size()):
+			var offer: Dictionary = shop_offers[index]
+			if bool(offer.get("bought", false)) or materials < int(offer["cost"]):
+				continue
+			var score := _bot_upgrade_score(offer) - float(offer["cost"]) * 0.22
+			if score > best_score:
+				best_score = score
+				best_index = index
+		if best_index < 0:
+			break
+		_buy_shop_item(best_index)
+		purchases += 1
+	_close_shop()
+
+
+func _close_shop() -> void:
+	if not shop_active:
+		return
+	shop_active = false
+	if is_instance_valid(shop_panel):
+		shop_panel.queue_free()
+	get_tree().paused = false
+	intermission = 0.0
+	_start_wave()
+	_update_hud()
+
+
+func _bot_intermission_update() -> void:
+	# Stay still during downtime unless there is nearby experience to collect.
+	var nearest_orb: Node2D
+	var nearest_distance := INF
+	for orb in orbs.get_children():
+		var distance := player.global_position.distance_squared_to(orb.global_position)
+		if distance < nearest_distance:
+			nearest_distance = distance
+			nearest_orb = orb
+	var movement := Vector2.ZERO
+	if is_instance_valid(nearest_orb) and nearest_distance < pow(xp_magnet + 260.0, 2.0):
+		movement = player.global_position.direction_to(nearest_orb.global_position)
+	player.bot_enabled = true
+	player.bot_direction = movement
+
+
+func _unhandled_key_input(event: InputEvent) -> void:
+	if event is InputEventKey and event.pressed and not event.echo:
+		if event.keycode == KEY_ESCAPE:
+			if menu_active or shop_active or level_up_active or game_over:
+				return
+			if pause_active:
+				_resume_game()
+			else:
+				_pause_game()
+			return
+		if event.keycode == KEY_I:
+			if not menu_active and not shop_active and not level_up_active and not game_over and not pause_active:
+				_toggle_inventory()
+			return
+		if event.keycode == KEY_F6:
+			bot_enabled = not bot_enabled
+			player.bot_enabled = bot_enabled
+			player.bot_direction = Vector2.ZERO
+			_write_bot_report(false)
+			_update_hud()
+			return
+		if event.keycode == KEY_1:
+			weapon_mode = 0
+		elif event.keycode == KEY_2:
+			weapon_mode = 1
+		elif event.keycode == KEY_3:
+			weapon_mode = 2
+		_update_hud()
+
+
+func _show_main_menu() -> void:
+	menu_active = true
+	get_tree().paused = true
+	main_menu_panel = PanelContainer.new()
+	main_menu_panel.position = get_viewport_rect().size * 0.5 - Vector2(260, 240)
+	main_menu_panel.custom_minimum_size = Vector2(520, 480)
+	main_menu_panel.add_theme_stylebox_override("panel", _panel_style(Color("#26363a"), Color("#d5a85e")))
+	ui_root.add_child(main_menu_panel)
+	var stack := VBoxContainer.new()
+	stack.add_theme_constant_override("separation", 14)
+	main_menu_panel.add_child(stack)
+	var title := Label.new()
+	title.text = "LAST STAND"
+	title.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	title.add_theme_font_size_override("font_size", 36)
+	title.add_theme_color_override("font_color", Color("#f5ead5"))
+	stack.add_child(title)
+	var subtitle := Label.new()
+	subtitle.text = "СОБИРАЙ РЕСУРСЫ  •  СОБИРАЙ СБОРКУ  •  ВЫЖИВАЙ"
+	subtitle.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	subtitle.add_theme_font_size_override("font_size", 12)
+	subtitle.add_theme_color_override("font_color", Color("#e8b96d"))
+	stack.add_child(subtitle)
+	var separator := HSeparator.new()
+	stack.add_child(separator)
+	var description := Label.new()
+	description.text = "Уничтожай орды, собирай опыт и материалы.\nПовышай уровень во время боя и покупай улучшения\nв мастерской между волнами. Каждая пятая волна — босс."
+	description.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	description.add_theme_font_size_override("font_size", 14)
+	description.add_theme_color_override("font_color", Color("#d4d0bf"))
+	stack.add_child(description)
+	var controls := Label.new()
+	controls.text = "WASD / стрелки — движение\n1 / 2 / 3 — режим оружия   •   F6 — автопилот\nESC — пауза"
+	controls.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	controls.add_theme_font_size_override("font_size", 12)
+	controls.add_theme_color_override("font_color", Color("#a7ada2"))
+	stack.add_child(controls)
+	var start_button := Button.new()
+	start_button.text = "НАЧАТЬ ЗАБЕГ"
+	start_button.custom_minimum_size = Vector2(0, 52)
+	start_button.add_theme_font_size_override("font_size", 18)
+	start_button.pressed.connect(_start_game_from_menu)
+	if _has_saved_run():
+		var continue_button := Button.new()
+		continue_button.text = "ПРОДОЛЖИТЬ ЗАБЕГ"
+		continue_button.custom_minimum_size = Vector2(0, 46)
+		continue_button.pressed.connect(_continue_saved_run)
+		stack.add_child(continue_button)
+	stack.add_child(start_button)
+	var settings_button := Button.new()
+	settings_button.text = "НАСТРОЙКИ"
+	settings_button.custom_minimum_size = Vector2(0, 40)
+	settings_button.pressed.connect(_show_settings)
+	stack.add_child(settings_button)
+
+
+func _start_game_from_menu() -> void:
+	DirAccess.remove_absolute(ProjectSettings.globalize_path(RUN_SAVE_PATH))
+	if is_instance_valid(main_menu_panel):
+		main_menu_panel.queue_free()
+	menu_active = false
+	get_tree().paused = false
+	_start_wave()
+	_update_hud()
+
+
+func _pause_game() -> void:
+	pause_active = true
+	get_tree().paused = true
+	pause_panel = PanelContainer.new()
+	pause_panel.position = get_viewport_rect().size * 0.5 - Vector2(190, 150)
+	pause_panel.custom_minimum_size = Vector2(380, 300)
+	pause_panel.add_theme_stylebox_override("panel", _panel_style(Color("#303b3a"), Color("#84cbb7")))
+	ui_root.add_child(pause_panel)
+	var stack := VBoxContainer.new()
+	stack.add_theme_constant_override("separation", 12)
+	pause_panel.add_child(stack)
+	var title := Label.new()
+	title.text = "ПАУЗА"
+	title.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	title.add_theme_font_size_override("font_size", 25)
+	stack.add_child(title)
+	var resume_button := Button.new()
+	resume_button.text = "ПРОДОЛЖИТЬ  [ESC]"
+	resume_button.custom_minimum_size = Vector2(0, 44)
+	resume_button.pressed.connect(_resume_game)
+	stack.add_child(resume_button)
+	var settings_button := Button.new()
+	settings_button.text = "НАСТРОЙКИ"
+	settings_button.custom_minimum_size = Vector2(0, 40)
+	settings_button.pressed.connect(_show_settings)
+	stack.add_child(settings_button)
+	var restart_button := Button.new()
+	restart_button.text = "НАЧАТЬ ЗАНОВО"
+	restart_button.custom_minimum_size = Vector2(0, 44)
+	restart_button.pressed.connect(func(): get_tree().reload_current_scene())
+	stack.add_child(restart_button)
+	var menu_button := Button.new()
+	menu_button.text = "В ГЛАВНОЕ МЕНЮ"
+	menu_button.custom_minimum_size = Vector2(0, 44)
+	menu_button.pressed.connect(func(): get_tree().reload_current_scene())
+	stack.add_child(menu_button)
+
+
+func _resume_game() -> void:
+	if is_instance_valid(pause_panel):
+		pause_panel.queue_free()
+	pause_active = false
+	get_tree().paused = false
+
+
+func _show_level_up() -> void:
+	level_up_active = true
+	get_tree().paused = true
+	var panel := PanelContainer.new()
+	panel.position = get_viewport_rect().size * 0.5 - Vector2(240, 190)
+	panel.custom_minimum_size = Vector2(480, 380)
+	panel.add_theme_stylebox_override("panel", _panel_style(Color("#303b3a"), Color("#84cbb7")))
+	ui_root.add_child(panel)
+	var stack := VBoxContainer.new()
+	stack.add_theme_constant_override("separation", 9)
+	panel.add_child(stack)
+	var title := Label.new()
+	title.text = "УРОВЕНЬ %d  •  ВЫБЕРИ УЛУЧШЕНИЕ" % (level + 1)
+	title.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	title.add_theme_font_size_override("font_size", 18)
+	title.add_theme_color_override("font_color", Color("#e8fff9"))
+	stack.add_child(title)
+	var hint := Label.new()
+	hint.text = "Пауза. Выбери один бонус."
+	hint.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	hint.add_theme_font_size_override("font_size", 11)
+	stack.add_child(hint)
+	var choices := UPGRADES.duplicate()
+	choices.shuffle()
+	for index in range(3):
+		var upgrade: Dictionary = choices[index]
+		var button := Button.new()
+		button.text = ""
+		button.custom_minimum_size = Vector2(430, 72)
+		var row := HBoxContainer.new()
+		row.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+		row.offset_left = 10
+		row.offset_right = -10
+		row.offset_top = 3
+		row.offset_bottom = -3
+		row.add_theme_constant_override("separation", 12)
+		button.add_child(row)
+		var icon := ItemIconScript.new()
+		icon.item_id = str(upgrade["id"])
+		icon.icon_size = 52.0
+		row.add_child(icon)
+		var details := VBoxContainer.new()
+		details.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		details.add_theme_constant_override("separation", 2)
+		row.add_child(details)
+		var upgrade_title := Label.new()
+		upgrade_title.text = "[%s] %s" % [str(upgrade["rarity"]).to_upper(), str(upgrade["title"])]
+		upgrade_title.add_theme_color_override("font_color", Color("#e9c477"))
+		upgrade_title.add_theme_font_size_override("font_size", 13)
+		details.add_child(upgrade_title)
+		var upgrade_description := Label.new()
+		upgrade_description.text = str(upgrade["description"])
+		upgrade_description.add_theme_font_size_override("font_size", 10)
+		upgrade_description.add_theme_color_override("font_color", Color("#d1d1c2"))
+		details.add_child(upgrade_description)
+		button.pressed.connect(_apply_upgrade.bind(upgrade, panel))
+		stack.add_child(button)
+	if bot_enabled:
+		var best: Dictionary = choices[0]
+		var best_score := -INF
+		for candidate in choices:
+			var candidate_score := _bot_upgrade_score(candidate)
+			if candidate_score > best_score:
+				best_score = candidate_score
+				best = candidate
+		get_tree().create_timer(0.35, true, false, true).timeout.connect(_apply_upgrade.bind(best, panel))
+
+
+func _bot_upgrade_score(upgrade: Dictionary) -> float:
+	var upgrade_id := str(upgrade["id"])
+	var times_selected := bot_upgrade_history.count(upgrade_id)
+	var score := 0.0
+	match upgrade_id:
+		"damage": score = 8.6 + wave * 0.18 - times_selected * 1.15
+		"rate": score = 8.3 + wave * 0.16 - times_selected * 1.25
+		"multishot": score = 9.2 + wave * 0.12 - times_selected * 2.4
+		"armor": score = 7.4 + (max_hp - player_hp) * 0.055 - times_selected * 1.0
+		"regen": score = 7.3 + (max_hp - player_hp) * 0.075 - times_selected * 1.1
+		"health": score = 6.8 + (max_hp - player_hp) * 0.065 - times_selected * 0.9
+		"drone": score = 8.7 + wave * 0.12 - times_selected * 1.55
+		"crit": score = 7.0 + wave * 0.13 - times_selected * 0.85
+		"speed": score = 6.6 - times_selected * 0.8
+		"magnet": score = 6.1 - times_selected * 0.7
+		"dodge": score = 7.8 + wave * 0.12 - times_selected * 1.0
+		"harvest": score = 7.1 + wave * 0.15 - times_selected * 0.8
+		"lifesteal": score = 7.5 + (max_hp - player_hp) * 0.045 - times_selected * 1.0
+	# Small seeded-by-run variation breaks ties without making choices arbitrary.
+	return score + randf_range(-1.35, 1.35)
+
+
+func _apply_upgrade(upgrade: Dictionary, panel: PanelContainer) -> void:
+	bot_upgrade_history.append(str(upgrade["id"]))
+	var selected_upgrade_id := str(upgrade["id"])
+	inventory[selected_upgrade_id] = int(inventory.get(selected_upgrade_id, 0)) + 1
+	match upgrade["id"]:
+		"damage":
+			damage += 1.5
+		"speed":
+			player_base_move_speed *= 1.15
+			player.move_speed = player_base_move_speed * (1.0 + artifact_move_speed_multiplier)
+		"rate":
+			attack_interval *= 0.85
+		"health":
+			max_hp += 25
+			player_hp = minf(max_hp, player_hp + 25)
+		"magnet":
+			xp_magnet *= 1.45
+		"dodge":
+			dodge_chance = minf(0.55, dodge_chance + 0.07)
+		"harvest":
+			harvest_multiplier *= 1.25
+		"lifesteal":
+			lifesteal += 0.5
+		"multishot":
+			multishot += 1
+		"armor":
+			armor = minf(0.65, armor + 0.20)
+		"regen":
+			regen += 1.0
+		"crit":
+			crit_chance = minf(0.60, crit_chance + 0.08)
+		"drone":
+			drone_level += 1
+	_refresh_player_equipment()
+	panel.queue_free()
+	xp -= xp_to_next
+	xp_to_next = int(ceil(xp_to_next * 1.35)) + 2
+	level += 1
+	level_up_active = false
+	get_tree().paused = false
+	_update_hud()
+	if xp >= xp_to_next:
+		_show_level_up()
+
+
+func _show_game_over() -> void:
+	game_over = true
+	if _check_test_end("death"):
+		return
+	DirAccess.remove_absolute(ProjectSettings.globalize_path(RUN_SAVE_PATH))
+	if bot_enabled:
+		_write_bot_report(true)
+	get_tree().paused = true
+	var panel := PanelContainer.new()
+	panel.position = get_viewport_rect().size * 0.5 - Vector2(200, 125)
+	panel.custom_minimum_size = Vector2(400, 250)
+	panel.add_theme_stylebox_override("panel", _panel_style(Color("#2b1d2b"), Color("#ff8b67")))
+	ui_root.add_child(panel)
+	var stack := VBoxContainer.new()
+	stack.add_theme_constant_override("separation", 12)
+	panel.add_child(stack)
+	var title := Label.new()
+	title.text = "ЗАБЕГ ОКОНЧЕН"
+	title.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	title.add_theme_font_size_override("font_size", 22)
+	stack.add_child(title)
+	var summary := Label.new()
+	summary.text = "Волна: %d   Уровень: %d\nУбийств: %d   Боссов: %d" % [wave, level, kills, bosses_killed]
+	summary.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	stack.add_child(summary)
+	var restart := Button.new()
+	restart.text = "Начать заново"
+	restart.custom_minimum_size = Vector2(0, 42)
+	restart.pressed.connect(func():
+		get_tree().paused = false
+		get_tree().reload_current_scene()
+	)
+	stack.add_child(restart)
+
+
+func _update_hud() -> void:
+	if not is_instance_valid(timer_label):
+		return
+	var seconds := int(elapsed)
+	var run_clock := "%02d:%02d" % [int(float(seconds) / 60.0), seconds % 60]
+	if intermission > 0.0:
+		timer_label.text = "ЗАБЕГ %s  •  ПЕРЕДЫШКА %02dс" % [run_clock, int(ceil(intermission))]
+	else:
+		var wave_seconds_left := maxi(0, int(ceil(wave_duration - wave_time)))
+		timer_label.text = "ЗАБЕГ %s  •  ВОЛНА %02dс" % [run_clock, wave_seconds_left]
+	wave_label.text = "ВОЛНА  %02d%s" % [wave, "  •  ПЕРЕДЫШКА" if intermission > 0.0 else ""]
+	stats_label.text = "УРОВЕНЬ %d   УБИЙСТВ %d   БОССОВ %d   МАТЕРИАЛЫ %d" % [level, kills, bosses_killed, materials]
+	hp_label.text = "ЗДОРОВЬЕ  %d / %d" % [int(player_hp), int(max_hp)]
+	xp_bar.max_value = xp_to_next
+	xp_bar.value = xp
+	xp_label.text = "ОПЫТ  %d / %d" % [xp, xp_to_next]
+	var modes := ["БАЛАНС", "РАССЕИВАНИЕ", "ТЯЖЁЛЫЙ"]
+	weapon_label.text = "ОРУЖИЕ: %s  [1 / 2 / 3]  •  УРОН %.1f  •  БОТ %s [F6]" % [modes[weapon_mode], damage, "ON" if bot_enabled else "OFF"]
+
+
+
+func _bot_update(_delta: float) -> void:
+	var pos := player.global_position
+	var danger := Vector2.ZERO
+	var nearest_dist := INF
+	var nearest: Node2D
+	var boss_alive := false
+	for enemy in enemies.get_children():
+		if enemy.get("enemy_kind") == "boss":
+			boss_alive = true
+		var offset: Vector2 = pos - enemy.global_position
+		var dist := offset.length()
+		if dist < 190.0:
+			var weight := 2.4 if enemy.get("enemy_kind") == "boss" else (1.35 if enemy.get("enemy_kind") == "runner" else 1.0)
+			danger += offset.normalized() * ((190.0 - dist) / 190.0) * weight
+		if dist < nearest_dist:
+			nearest_dist = dist
+			nearest = enemy
+	var orbit := Vector2.ZERO
+	if is_instance_valid(nearest):
+		var toward := (nearest.global_position - pos).normalized()
+		orbit = Vector2(-toward.y, toward.x)
+	var loot := Vector2.ZERO
+	var loot_dist := INF
+	for orb in orbs.get_children():
+		var offset: Vector2 = orb.global_position - pos
+		if offset.length() < loot_dist:
+			loot_dist = offset.length()
+			loot = offset.normalized()
+	var direction := danger * 2.8 + orbit * 0.75
+	if loot_dist < 330.0 and danger.length() < 0.65:
+		direction += loot * 1.25
+	if direction.length_squared() < 0.05:
+		direction = Vector2(cos(elapsed * 0.55), sin(elapsed * 0.55))
+	player.bot_enabled = true
+	player.bot_direction = direction.normalized()
+	weapon_mode = 1 if wave >= 3 else 0
+	if boss_alive or (wave >= 5 and nearest_dist > 220.0):
+		weapon_mode = 2
+
+
+func _mark_test_start(event_name: String) -> void:
+	if not test_enabled or test_started or test_start_condition != event_name:
+		return
+	test_started = true
+	test_start_elapsed = elapsed
+	_check_test_end(event_name)
+
+
+func _check_test_end(event_name: String = "") -> bool:
+	if not test_enabled or test_finish_guard:
+		return false
+	if not test_started:
+		return false
+	var reached := false
+	match test_end_condition:
+		"startup": reached = event_name == "ready"
+		"duration": reached = elapsed - test_start_elapsed >= test_target_value
+		"wave": reached = wave >= int(test_target_value)
+		"kills": reached = kills >= int(test_target_value)
+		"death": reached = event_name == "death" or game_over
+		"shop": reached = event_name == "shop"
+		"boss_spawn": reached = event_name == "boss_spawn"
+		"first_kill": reached = event_name == "first_kill"
+		_:
+			return false
+	if not reached:
+		return false
+	_finish_test()
+	return true
+
+
+func _finish_test() -> void:
+	if test_finish_guard:
+		return
+	test_finish_guard = true
+	var result := {
+		"status": "PASSED",
+		"reason": test_end_condition,
+		"started_at": bot_run_started_at,
+		"finished_at": Time.get_datetime_string_from_system(),
+		"elapsed_seconds": snappedf(elapsed - test_start_elapsed, 0.1),
+		"wave": wave,
+		"kills": kills,
+		"bosses_killed": bosses_killed,
+		"hp": snappedf(player_hp, 0.1),
+		"level": level,
+		"bot_enabled": bot_enabled
+	}
+	if not test_result_path.is_empty():
+		var file := FileAccess.open(test_result_path, FileAccess.WRITE)
+		if file:
+			file.store_string(JSON.stringify(result))
+			file.close()
+	if bot_enabled:
+		_write_bot_report(true)
+	get_tree().quit(0)
+
+
+func _write_bot_report(final_report: bool) -> void:
+	# Each automated run may provide its own report directory to avoid collisions
+	# with the editor's live bot or another independent test process.
+	var folder := OS.get_environment("BOT_REPORT_DIR").strip_edges()
+	if folder.is_empty():
+		folder = ProjectSettings.globalize_path("res://reports")
+	DirAccess.make_dir_recursive_absolute(folder)
+	var report := {
+		"started_at": bot_run_started_at,
+		"reported_at": Time.get_datetime_string_from_system(),
+		"final": final_report,
+		"seed": bot_seed,
+		"elapsed_seconds": snappedf(elapsed, 0.1),
+		"wave": wave,
+		"level": level,
+		"kills": kills,
+		"bosses_killed": bosses_killed,
+		"hp": snappedf(player_hp, 0.1),
+		"max_hp": max_hp,
+		"damage_taken": snappedf(bot_damage_taken, 0.1),
+		"enemies_alive": enemies.get_child_count(),
+		"damage": damage,
+		"attack_interval": attack_interval,
+		"armor": armor,
+		"dodge_chance": dodge_chance,
+		"harvest_multiplier": harvest_multiplier,
+		"lifesteal": lifesteal,
+		"regen": regen,
+		"crit_chance": crit_chance,
+		"multishot": multishot,
+		"drone_level": drone_level,
+		"weapon_mode": weapon_mode,
+		"upgrades": bot_upgrade_history.duplicate(),
+		"inventory": inventory.duplicate(true),
+		"materials": materials,
+		"shop_active": shop_active,
+		"result": "defeat" if game_over else ("test_complete" if final_report and test_enabled else "running")
+	}
+	var latest_path := folder.path_join("bot_latest.json")
+	var latest := FileAccess.open(latest_path, FileAccess.WRITE)
+	if latest:
+		latest.store_string(JSON.stringify(report, "\t"))
+		latest.close()
+	var history_path := folder.path_join("bot_history.jsonl")
+	var history_mode := FileAccess.READ_WRITE if FileAccess.file_exists(history_path) else FileAccess.WRITE
+	var history := FileAccess.open(history_path, history_mode)
+	if history:
+		history.seek_end()
+		history.store_line(JSON.stringify(report))
+		history.close()
+
+
+func _draw() -> void:
+	# Arena geometry is rendered by ArenaScript inside the camera-following world.
+	pass
+
+
+# --- Artifact catalog integration ------------------------------------------------
+
+func _get_item_definition(item_id: String) -> Dictionary:
+	for definition in ItemCatalog.ITEMS:
+		if str(definition.get("id", "")) == item_id:
+			return definition.duplicate(true)
+	return {}
+
+
+func _get_any_item_definition(item_id: String) -> Dictionary:
+	var definition := _get_item_definition(item_id)
+	if not definition.is_empty():
+		return definition
+	for upgrade in UPGRADES:
+		if str(upgrade.get("id", "")) == item_id:
+			return upgrade.duplicate(true)
+	return {}
+
+
+func _build_shop_pool() -> Array[Dictionary]:
+	var pool: Array[Dictionary] = []
+	for upgrade in UPGRADES:
+		pool.append(upgrade.duplicate(true))
+	for definition in ItemCatalog.ITEMS:
+		var item_id := str(definition.get("id", ""))
+		var owned := int(inventory.get(item_id, 0))
+		if owned < int(definition.get("max_stack", 1)):
+			pool.append(definition.duplicate(true))
+	return pool
+
+
+func _recalculate_artifact_bonuses() -> void:
+	# Remove the previous derived contribution before rebuilding it from inventory.
+	var previous: Dictionary = item_cooldowns.get("_applied_stats", {})
+	harvest_multiplier = maxf(0.1, harvest_multiplier - float(previous.get("harvest", 0.0)))
+	xp_magnet = maxf(0.0, xp_magnet - float(previous.get("magnet", 0.0)))
+	max_hp = maxf(1.0, max_hp - float(previous.get("max_hp", 0.0)))
+	player_hp = minf(player_hp, max_hp)
+	dodge_chance = clampf(dodge_chance - float(previous.get("dodge", 0.0)), 0.0, 0.65)
+	armor = clampf(armor - float(previous.get("armor", 0.0)), 0.0, 0.75)
+	regen = maxf(0.0, regen - float(previous.get("regen", 0.0)))
+	var applied := {"harvest": 0.0, "magnet": 0.0, "max_hp": 0.0, "dodge": 0.0, "armor": 0.0, "regen": 0.0, "move_speed": 0.0}
+	artifact_damage_multiplier = 0.0
+	artifact_attack_speed_multiplier = 0.0
+	artifact_move_speed_multiplier = 0.0
+	artifact_luck = 0.0
+	var armor_conversion := 0.0
+	var drone_regen := 0.0
+	for item_id in inventory:
+		var definition := _get_item_definition(str(item_id))
+		var stacks := int(inventory[item_id])
+		for effect in definition.get("effects", []):
+			var effect_type := str(effect.get("type", ""))
+			match effect_type:
+				"stat":
+					var value := float(effect.get("value", 0.0)) * stacks
+					match str(effect.get("stat", "")):
+						"harvest_multiplier": applied["harvest"] += value
+						"xp_magnet": applied["magnet"] += value
+						"damage_multiplier": artifact_damage_multiplier += value
+						"attack_speed_multiplier": artifact_attack_speed_multiplier += value
+						"move_speed_multiplier": artifact_move_speed_multiplier += value
+						"max_hp": applied["max_hp"] += value
+						"crit_chance": artifact_luck += value * 100.0
+						"dodge_chance": applied["dodge"] += value
+						"armor": applied["armor"] += value
+						"regen": applied["regen"] += value
+				"conversion":
+					match str(effect.get("source", "")):
+						"armor":
+							armor_conversion += armor * float(effect.get("ratio", 0.0)) * stacks
+						"drone_level":
+							drone_regen += float(drone_level) * float(effect.get("ratio", 0.0)) * stacks
+				"dynamic_stat":
+					if str(effect.get("source", "")) == "bosses_killed" and str(effect.get("stat", "")) == "crit_chance":
+						var dynamic_value := minf(float(effect.get("cap", 0.0)), float(bosses_killed) * float(effect.get("ratio", 0.0))) * stacks
+						artifact_luck += dynamic_value * 100.0
+	applied["regen"] = float(applied["regen"]) + drone_regen
+	harvest_multiplier += float(applied["harvest"])
+	xp_magnet += float(applied["magnet"])
+	max_hp = maxf(1.0, max_hp + float(applied["max_hp"]))
+	player_hp = minf(player_hp, max_hp)
+	dodge_chance = clampf(dodge_chance + float(applied["dodge"]), 0.0, 0.65)
+	armor = clampf(armor + float(applied["armor"]), 0.0, 0.75)
+	regen += float(applied["regen"]) + drone_regen
+	artifact_damage_multiplier += armor_conversion
+	player.move_speed = player_base_move_speed * (1.0 + artifact_move_speed_multiplier)
+	applied["move_speed"] = artifact_move_speed_multiplier
+	item_cooldowns["_applied_stats"] = applied
+
+
+func _trigger_items(event_name: String, context: Dictionary) -> void:
+	for item_id in inventory:
+		var stacks := int(inventory[item_id])
+		if stacks <= 0:
+			continue
+		var definition := _get_item_definition(str(item_id))
+		for effect in definition.get("effects", []):
+			if str(effect.get("type", "")) != "trigger" or str(effect.get("event", "")) != event_name:
+				continue
+			var action := str(effect.get("action", ""))
+			var interval := maxi(1, int(effect.get("interval", 1)))
+			match action:
+				"pulse_every_kills":
+					if item_kills_this_wave > 0 and item_kills_this_wave % interval == 0:
+						_damage_enemies_in_radius(context.get("position", player.global_position), float(effect.get("radius", 100.0)), float(effect.get("damage", 1.0)) * stacks)
+				"heal":
+					player_hp = minf(max_hp, player_hp + float(effect.get("value", 0.0)) * stacks)
+				"chain_lightning":
+					if bool(context.get("critical", false)):
+						_chain_lightning(context.get("position", player.global_position), float(effect.get("damage", 1.0)) * stacks, int(effect.get("jumps", 1)), float(effect.get("range", 150.0)))
+				"echo_shot":
+					if volley_index > 0 and volley_index % interval == 0:
+						_spawn_echo_shot(context.get("direction", Vector2.RIGHT), float(stacks))
+				"nova", "orbit_strike":
+					var cooldown_key := "%s:%s" % [str(item_id), action]
+					var seconds := float(effect.get("interval", 10.0))
+					var remaining := float(item_cooldowns.get(cooldown_key, seconds)) - float(context.get("delta", 0.0))
+					if remaining <= 0.0:
+						var radius := float(effect.get("radius", 150.0))
+						_damage_enemies_in_radius(player.global_position, radius, float(effect.get("damage", 1.0)) * stacks)
+						item_cooldowns[cooldown_key] = seconds
+					else:
+						item_cooldowns[cooldown_key] = remaining
+				"wave_heal":
+					if not item_low_health_used and player_hp <= max_hp * float(effect.get("threshold", 0.25)):
+						player_hp = minf(max_hp, player_hp + float(effect.get("value", 0.0)) * stacks)
+						item_low_health_used = true
+				"retaliate":
+					_damage_nearest_enemy(context.get("position", player.global_position), float(effect.get("range", 150.0)), float(effect.get("damage", 1.0)) * stacks)
+				"bonus_material_every":
+					if kills > 0 and kills % interval == 0:
+						materials += int(effect.get("value", 1)) * stacks
+
+
+func _on_projectile_hit(target: Node2D, hit_damage: float, was_critical: bool) -> void:
+	if not was_critical or not is_instance_valid(target):
+		return
+	_trigger_items("on_crit", {
+		"target": target,
+		"position": target.global_position,
+		"damage": hit_damage,
+		"critical": true
+	})
+
+
+func _spawn_echo_shot(direction: Vector2, strength: float) -> void:
+	var projectile := ProjectileScript.new()
+	projectiles.add_child(projectile)
+	projectile.global_position = player.global_position
+	projectile.configure(direction, damage * (1.0 + artifact_damage_multiplier) * 0.65 * strength, false)
+	projectile.hit_enemy.connect(_on_projectile_hit)
+
+
+func _chain_lightning(origin: Vector2, hit_damage: float, jumps: int, max_range: float) -> void:
+	var candidates: Array[Node2D] = []
+	for enemy in enemies.get_children():
+		if is_instance_valid(enemy):
+			candidates.append(enemy)
+	candidates.sort_custom(func(a: Node2D, b: Node2D) -> bool:
+		return origin.distance_squared_to(a.global_position) < origin.distance_squared_to(b.global_position)
+	)
+	var current_position := origin
+	var remaining := maxi(0, jumps)
+	while remaining > 0 and not candidates.is_empty():
+		var target: Node2D = candidates[0]
+		if current_position.distance_to(target.global_position) > max_range:
+			break
+		candidates.pop_front()
+		current_position = target.global_position
+		target.take_damage(hit_damage)
+		remaining -= 1
+
+
+func _damage_enemies_in_radius(origin: Vector2, radius: float, hit_damage: float) -> void:
+	for enemy in enemies.get_children():
+		if is_instance_valid(enemy) and origin.distance_squared_to(enemy.global_position) <= radius * radius:
+			enemy.take_damage(hit_damage)
+
+
+func _damage_nearest_enemy(origin: Vector2, radius: float, hit_damage: float) -> void:
+	var nearest: Node2D
+	var nearest_distance := radius * radius
+	for enemy in enemies.get_children():
+		if not is_instance_valid(enemy):
+			continue
+		var distance := origin.distance_squared_to(enemy.global_position)
+		if distance <= nearest_distance:
+			nearest_distance = distance
+			nearest = enemy
+	if is_instance_valid(nearest):
+		nearest.take_damage(hit_damage)
+
+
+# --- Persistent settings and safe wave checkpoints -------------------------------
+
+func _load_settings() -> void:
+	var config := ConfigFile.new()
+	if config.load(SETTINGS_PATH) == OK:
+		master_volume = clampf(float(config.get_value("audio", "master_volume", 0.8)), 0.0, 1.0)
+		fullscreen_enabled = bool(config.get_value("video", "fullscreen", false))
+	_apply_settings()
+
+
+func _apply_settings() -> void:
+	var master_bus := AudioServer.get_bus_index("Master")
+	if master_bus >= 0:
+		AudioServer.set_bus_volume_db(master_bus, linear_to_db(maxf(0.001, master_volume)))
+	DisplayServer.window_set_mode(DisplayServer.WINDOW_MODE_FULLSCREEN if fullscreen_enabled else DisplayServer.WINDOW_MODE_WINDOWED)
+
+
+func _save_settings() -> void:
+	var config := ConfigFile.new()
+	config.set_value("audio", "master_volume", master_volume)
+	config.set_value("video", "fullscreen", fullscreen_enabled)
+	config.save(SETTINGS_PATH)
+
+
+func _set_master_volume(value: float) -> void:
+	master_volume = clampf(value, 0.0, 1.0)
+	_apply_settings()
+	_save_settings()
+
+
+func _set_fullscreen(value: bool) -> void:
+	fullscreen_enabled = value
+	_apply_settings()
+	_save_settings()
+
+
+func _show_settings() -> void:
+	if is_instance_valid(settings_panel):
+		settings_panel.queue_free()
+	settings_panel = PanelContainer.new()
+	settings_panel.process_mode = Node.PROCESS_MODE_ALWAYS
+	settings_panel.position = get_viewport_rect().size * 0.5 - Vector2(230, 160)
+	settings_panel.custom_minimum_size = Vector2(460, 320)
+	settings_panel.add_theme_stylebox_override("panel", _panel_style(Color("#303b3a"), Color("#84cbb7")))
+	ui_root.add_child(settings_panel)
+	var stack := VBoxContainer.new()
+	stack.add_theme_constant_override("separation", 14)
+	settings_panel.add_child(stack)
+	var title := Label.new()
+	title.text = "НАСТРОЙКИ"
+	title.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	title.add_theme_font_size_override("font_size", 24)
+	stack.add_child(title)
+	var volume_label := Label.new()
+	volume_label.text = "ГРОМКОСТЬ: %d%%" % int(master_volume * 100.0)
+	stack.add_child(volume_label)
+	var volume_slider := HSlider.new()
+	volume_slider.min_value = 0.0
+	volume_slider.max_value = 1.0
+	volume_slider.step = 0.05
+	volume_slider.value = master_volume
+	volume_slider.value_changed.connect(func(value: float):
+		volume_label.text = "ГРОМКОСТЬ: %d%%" % int(value * 100.0)
+		_set_master_volume(value)
+	)
+	stack.add_child(volume_slider)
+	var fullscreen_check := CheckBox.new()
+	fullscreen_check.text = "Полноэкранный режим"
+	fullscreen_check.button_pressed = fullscreen_enabled
+	fullscreen_check.toggled.connect(_set_fullscreen)
+	stack.add_child(fullscreen_check)
+	var close_button := Button.new()
+	close_button.text = "ЗАКРЫТЬ"
+	close_button.custom_minimum_size = Vector2(0, 44)
+	close_button.pressed.connect(func():
+		if is_instance_valid(settings_panel):
+			settings_panel.queue_free()
+	)
+	stack.add_child(close_button)
+
+
+func _has_saved_run() -> bool:
+	var config := ConfigFile.new()
+	return config.load(RUN_SAVE_PATH) == OK and bool(config.get_value("run", "valid", false))
+
+
+func _save_run_checkpoint() -> void:
+	if not is_instance_valid(player) or game_over:
+		return
+	var state := {
+		"wave": wave,
+		"elapsed": elapsed,
+		"player_hp": player_hp,
+		"max_hp": max_hp,
+		"damage": damage,
+		"attack_interval": attack_interval,
+		"xp_magnet": xp_magnet,
+		"armor": armor,
+		"dodge_chance": dodge_chance,
+		"harvest_multiplier": harvest_multiplier,
+		"lifesteal": lifesteal,
+		"regen": regen,
+		"crit_chance": crit_chance,
+		"multishot": multishot,
+		"drone_level": drone_level,
+		"level": level,
+		"xp": xp,
+		"xp_to_next": xp_to_next,
+		"kills": kills,
+		"bosses_killed": bosses_killed,
+		"materials": materials,
+		"weapon_mode": weapon_mode,
+		"move_speed": player.move_speed,
+		"base_move_speed": player_base_move_speed,
+		"player_position": player.global_position,
+		"bot_enabled": bot_enabled,
+		"bot_seed": bot_seed,
+		"bot_run_started_at": bot_run_started_at,
+		"bot_upgrade_history": bot_upgrade_history.duplicate(),
+		"bot_damage_taken": bot_damage_taken,
+		"inventory": inventory.duplicate(true),
+		"item_cooldowns": item_cooldowns.duplicate(true),
+		"artifact_damage_multiplier": artifact_damage_multiplier,
+		"artifact_attack_speed_multiplier": artifact_attack_speed_multiplier,
+		"artifact_move_speed_multiplier": artifact_move_speed_multiplier,
+		"artifact_luck": artifact_luck
+	}
+	var config := ConfigFile.new()
+	config.set_value("run", "valid", true)
+	config.set_value("run", "state", state)
+	var error := config.save(RUN_SAVE_PATH)
+	if error != OK:
+		push_warning("Не удалось сохранить контрольную точку забега: %s" % error)
+
+
+func _continue_saved_run() -> void:
+	var config := ConfigFile.new()
+	if config.load(RUN_SAVE_PATH) != OK:
+		return
+	var state: Dictionary = config.get_value("run", "state", {})
+	if state.is_empty():
+		return
+	wave = int(state.get("wave", 1))
+	elapsed = float(state.get("elapsed", 0.0))
+	player_hp = float(state.get("player_hp", 100.0))
+	max_hp = float(state.get("max_hp", 100.0))
+	damage = float(state.get("damage", 1.0))
+	attack_interval = float(state.get("attack_interval", 0.7))
+	xp_magnet = float(state.get("xp_magnet", 170.0))
+	armor = float(state.get("armor", 0.0))
+	dodge_chance = float(state.get("dodge_chance", 0.0))
+	harvest_multiplier = float(state.get("harvest_multiplier", 1.0))
+	lifesteal = float(state.get("lifesteal", 0.0))
+	regen = float(state.get("regen", 0.0))
+	crit_chance = float(state.get("crit_chance", 0.05))
+	multishot = int(state.get("multishot", 1))
+	drone_level = int(state.get("drone_level", 0))
+	level = int(state.get("level", 1))
+	xp = int(state.get("xp", 0))
+	xp_to_next = int(state.get("xp_to_next", 5))
+	kills = int(state.get("kills", 0))
+	bosses_killed = int(state.get("bosses_killed", 0))
+	materials = int(state.get("materials", 0))
+	weapon_mode = clampi(int(state.get("weapon_mode", 0)), 0, 2)
+	player_base_move_speed = float(state.get("base_move_speed", state.get("move_speed", 260.0)))
+	player.move_speed = player_base_move_speed * (1.0 + float(state.get("artifact_move_speed_multiplier", 0.0)))
+	player.global_position = state.get("player_position", Vector2.ZERO)
+	bot_enabled = bool(state.get("bot_enabled", false))
+	bot_seed = int(state.get("bot_seed", randi()))
+	bot_run_started_at = str(state.get("bot_run_started_at", Time.get_datetime_string_from_system()))
+	bot_damage_taken = float(state.get("bot_damage_taken", 0.0))
+	bot_last_hp = player_hp
+	inventory = state.get("inventory", {}).duplicate(true)
+	_refresh_player_equipment()
+	item_cooldowns = state.get("item_cooldowns", {}).duplicate(true)
+	artifact_damage_multiplier = float(state.get("artifact_damage_multiplier", 0.0))
+	artifact_attack_speed_multiplier = float(state.get("artifact_attack_speed_multiplier", 0.0))
+	artifact_move_speed_multiplier = float(state.get("artifact_move_speed_multiplier", 0.0))
+	artifact_luck = float(state.get("artifact_luck", 0.0))
+	bot_upgrade_history.clear()
+	for entry in state.get("bot_upgrade_history", []):
+		bot_upgrade_history.append(str(entry))
+	player.bot_enabled = bot_enabled
+	if is_instance_valid(main_menu_panel):
+		main_menu_panel.queue_free()
+	menu_active = false
+	get_tree().paused = false
+	_start_wave()
+	_update_hud()

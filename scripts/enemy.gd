@@ -1,0 +1,134 @@
+extends CharacterBody2D
+
+signal died(world_position: Vector2, xp_value: int)
+
+var target: Node2D
+var health := 3.0
+var max_health := 3.0
+var move_speed := 72.0
+var enemy_kind := "grunt"
+var wave_number := 1
+var flash_time := 0.0
+var attack_clock := 0.0
+var charge_time := 0.0
+var is_dead := false
+var hitbox: CollisionShape2D
+var wobble := 0.0
+
+func setup(p_target: Node2D, p_health: float, p_speed: float, p_kind: String = "grunt", p_wave: int = 1) -> void:
+	target = p_target
+	health = p_health
+	max_health = p_health
+	move_speed = p_speed
+	enemy_kind = p_kind
+	wave_number = p_wave
+	_update_hitbox_size()
+
+func _ready() -> void:
+	collision_layer = 2
+	collision_mask = 0
+	hitbox = CollisionShape2D.new()
+	hitbox.name = "Hitbox"
+	var circle := CircleShape2D.new()
+	circle.radius = 12.0
+	hitbox.shape = circle
+	add_child(hitbox)
+	_update_hitbox_size()
+
+func _update_hitbox_size() -> void:
+	if not is_instance_valid(hitbox):
+		return
+	var circle := hitbox.shape as CircleShape2D
+	if circle == null:
+		circle = CircleShape2D.new()
+		hitbox.shape = circle
+	match enemy_kind:
+		"boss": circle.radius = 28.0
+		"tank": circle.radius = 19.0
+		"runner": circle.radius = 13.0
+		_: circle.radius = 15.0
+
+func _physics_process(delta: float) -> void:
+	attack_clock += delta
+	wobble += delta * (5.0 if enemy_kind == "runner" else 2.5)
+	if enemy_kind == "boss" and attack_clock >= 4.2:
+		attack_clock = 0.0
+		charge_time = 0.7
+	if is_instance_valid(target):
+		var direction := global_position.direction_to(target.global_position)
+		if charge_time > 0.0:
+			charge_time = maxf(0.0, charge_time - delta)
+			velocity = direction * move_speed * 2.25
+		elif enemy_kind == "runner":
+			velocity = direction * move_speed * (1.0 + sin(Time.get_ticks_msec() * 0.008) * 0.12)
+		else:
+			velocity = direction * move_speed
+		move_and_slide()
+	flash_time = maxf(0.0, flash_time - delta)
+	queue_redraw()
+
+func take_damage(amount: float) -> void:
+	if is_dead:
+		return
+	health -= amount
+	flash_time = 0.12
+	queue_redraw()
+	if health <= 0.0:
+		is_dead = true
+		var reward := 1
+		if enemy_kind == "tank":
+			reward = 3
+		elif enemy_kind == "boss":
+			reward = 15
+		died.emit(global_position, reward)
+		queue_free()
+
+func _draw() -> void:
+	var bob := sin(wobble) * (1.5 if enemy_kind != "boss" else 0.8)
+	var base := Color("#d77c65")
+	var radius := 12.0
+	match enemy_kind:
+		"runner":
+			base = Color("#e5b65e")
+			radius = 10.0
+		"tank":
+			base = Color("#8c86ae")
+			radius = 18.0
+		"boss":
+			base = Color("#b96c79")
+			radius = 26.0
+	var body := Color("#fff1d7") if flash_time > 0.0 else base
+	draw_colored_polygon(PackedVector2Array([Vector2(-radius, 5), Vector2(-radius*0.65, radius+7), Vector2(radius*0.7, radius+7), Vector2(radius+5, 4), Vector2(radius*0.7, -radius*0.55), Vector2(-radius*0.7, -radius*0.55)]), Color(0.0,0.0,0.0,0.24))
+	if enemy_kind == "runner":
+		draw_colored_polygon(PackedVector2Array([Vector2(-radius-4, 3+bob), Vector2(0,-radius-5+bob), Vector2(radius+7, 3+bob), Vector2(2,radius+4+bob)]), base.darkened(0.25))
+		draw_colored_polygon(PackedVector2Array([Vector2(-radius, 1+bob), Vector2(-3,-radius+bob), Vector2(radius+3, 0+bob), Vector2(0,radius+bob)]), body)
+	elif enemy_kind == "tank":
+		draw_colored_polygon(PackedVector2Array([Vector2(-radius,-radius*0.55+bob), Vector2(-radius*0.5,-radius-4+bob), Vector2(radius*0.65,-radius+bob), Vector2(radius+3,-radius*0.15+bob), Vector2(radius,radius*0.7+bob), Vector2(0,radius+4+bob), Vector2(-radius-3,radius*0.45+bob)]), base.darkened(0.35))
+		draw_colored_polygon(PackedVector2Array([Vector2(-radius+3,-radius*0.5+bob), Vector2(-radius*0.4,-radius+1+bob), Vector2(radius*0.5,-radius*0.75+bob), Vector2(radius-2,-radius*0.1+bob), Vector2(radius*0.6,radius*0.55+bob), Vector2(0,radius-1+bob), Vector2(-radius+1,radius*0.35+bob)]), body)
+		draw_rect(Rect2(Vector2(-5,-5+bob), Vector2(10,10)), Color("#d4c8ad"))
+	elif enemy_kind == "boss":
+		draw_colored_polygon(PackedVector2Array([Vector2(-24,-12+bob),Vector2(-32,-29+bob),Vector2(-12,-22+bob),Vector2(0,-30+bob),Vector2(13,-22+bob),Vector2(32,-29+bob),Vector2(24,-9+bob),Vector2(28,15+bob),Vector2(0,31+bob),Vector2(-28,15+bob)]), base.darkened(0.38))
+		draw_colored_polygon(PackedVector2Array([Vector2(-22,-12+bob),Vector2(-11,-22+bob),Vector2(0,-17+bob),Vector2(13,-22+bob),Vector2(22,-10+bob),Vector2(20,13+bob),Vector2(0,25+bob),Vector2(-20,13+bob)]), body)
+		draw_colored_polygon(PackedVector2Array([Vector2(-13,-5+bob),Vector2(0,-13+bob),Vector2(13,-5+bob),Vector2(9,8+bob),Vector2(0,13+bob),Vector2(-9,8+bob)]), Color("#e8b96d"))
+	else:
+		var points := PackedVector2Array()
+		for i in range(10):
+			var angle := -PI * 0.5 + TAU * float(i) / 10.0
+			var r := radius if i % 2 == 0 else radius * 0.78
+			points.append(Vector2(cos(angle)*r, sin(angle)*r + bob))
+		draw_colored_polygon(points, base.darkened(0.38))
+		var inner := PackedVector2Array()
+		for i in range(10):
+			var angle := -PI * 0.5 + TAU * float(i) / 10.0
+			var r := (radius-3.0) if i % 2 == 0 else (radius-5.0)
+			inner.append(Vector2(cos(angle)*r, sin(angle)*r + bob))
+		draw_colored_polygon(inner, body)
+	# A little face makes the horde threatening, but not joyless.
+	var eye_color := Color("#342f38")
+	draw_circle(Vector2(-radius*0.28,-radius*0.08+bob), maxf(1.7,radius*0.12), eye_color)
+	draw_circle(Vector2(radius*0.28,-radius*0.08+bob), maxf(1.7,radius*0.12), eye_color)
+	draw_line(Vector2(-radius*0.22,radius*0.28+bob), Vector2(radius*0.22,radius*0.28+bob), Color("#744d50"), 1.5)
+	if enemy_kind == "boss":
+		var ring_color := Color("#f2c56f") if charge_time > 0.0 else Color("#d9a0a1")
+		draw_arc(Vector2.ZERO, radius + 8.0, 0.0, TAU, 64, ring_color, 2.5)
+		draw_rect(Rect2(Vector2(-radius,-radius-13), Vector2(radius*2.0*clampf(health/max_health,0.0,1.0),4)), Color("#f2c56f"))

@@ -1,0 +1,15 @@
+# Godot generated/imported data
+.godot/
+.android/
+
+# Local playtest output and telemetry
+reports/
+
+# Exported builds (published by GitHub Actions)
+public/
+export/
+build/
+
+# Local/editor state
+.DS_Store
+Thumbs.db
