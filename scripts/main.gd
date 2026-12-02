@@ -99,6 +99,10 @@ var bot_damage_taken := 0.0
 var bot_last_hp := 100.0
 var bot_seed := 0
 var materials := 0
+var adaptive_difficulty := 1.0
+var difficulty_trend := 0.0
+var previous_wave_hp := 100.0
+var active_artifact_cooldown := 0.0
 var shop_active := false
 var shop_panel: PanelContainer
 var shop_summary_label: Label
@@ -177,10 +181,13 @@ func _ready() -> void:
 			selected_map = argument.trim_prefix("--map=")
 	_load_settings()
 	_create_world()
+	for weapon in player.weapon_nodes:
+		inventory["weapon_" + str(weapon.weapon_id)] = 1
 	_apply_character()
 	current_map = selected_map if selected_map != "random" else ["scrapyard", "city", "laboratory"].pick_random()
 	world.get_node("Arena").set_map_theme(current_map)
 	_create_hud()
+	_refresh_player_equipment()
 	if bot_enabled:
 		_start_wave()
 	elif OS.get_cmdline_user_args().has("--continue") and _has_saved_run():
@@ -210,6 +217,8 @@ func _process(delta: float) -> void:
 		_perf_frame_time_sum = 0.0
 		_perf_min_fps = INF
 	elapsed += delta
+	if active_artifact_cooldown > 0.0:
+		active_artifact_cooldown = maxf(0.0, active_artifact_cooldown - delta)
 	if intermission > 0.0:
 		intermission = maxf(0.0, intermission - delta)
 		if bot_enabled:
@@ -350,7 +359,7 @@ func _create_hud() -> void:
 	wave_banner.add_theme_color_override("font_color", Color("#f2c56f"))
 	ui_root.add_child(wave_banner)
 	var controls := Label.new()
-	controls.text = "WASD / стрелки — движение  •  Все 4 оружия стреляют автоматически  •  F6 — автопилот"
+	controls.text = "WASD / стрелки — движение  •  Q — активный артефакт (%d с)  •  F6 — автопилот" % int(ceil(active_artifact_cooldown))
 	controls.position = Vector2(26, 270)
 	controls.add_theme_font_size_override("font_size", 11)
 	controls.add_theme_color_override("font_color", Color("#a7ada2"))
@@ -470,7 +479,7 @@ func _toggle_inventory() -> void:
 	for item_id in keys:
 		var definition := _get_any_item_definition(item_id)
 		var tile := VBoxContainer.new()
-		tile.custom_minimum_size = Vector2(112, 78)
+		tile.custom_minimum_size = Vector2(112, 116)
 		tile.add_theme_constant_override("separation", 3)
 		var icon := ItemIconScript.new()
 		icon.item_id = item_id
@@ -478,11 +487,30 @@ func _toggle_inventory() -> void:
 		icon.icon_size = 48.0
 		tile.add_child(icon)
 		var name_label := Label.new()
-		name_label.text = str(definition.get("title", item_id))
+		var category_label := "ОРУЖИЕ" if str(definition.get("category", "")) == "weapon" else ("АКТИВНЫЙ" if str(definition.get("category", "passive")) == "active" else ("УНИКАЛЬНЫЙ" if str(definition.get("category", "")) == "unique" else ("УЛУЧШЕНИЕ" if str(definition.get("category", "")) == "upgrade" else "ПАССИВНЫЙ")))
+		name_label.text = "[%s] %s" % [category_label, str(definition.get("title", item_id))]
 		name_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 		name_label.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 		name_label.add_theme_font_size_override("font_size", 9)
 		tile.add_child(name_label)
+		var actions := HBoxContainer.new()
+		actions.add_theme_constant_override("separation", 3)
+		var can_manage_item := item_id.begins_with("weapon_") or not _get_item_definition(item_id).is_empty()
+		var sell_button := Button.new()
+		sell_button.text = "Продать"
+		sell_button.disabled = not can_manage_item
+		sell_button.custom_minimum_size = Vector2(52, 24)
+		sell_button.add_theme_font_size_override("font_size", 8)
+		sell_button.pressed.connect(_remove_inventory_item.bind(item_id, true))
+		actions.add_child(sell_button)
+		var drop_button := Button.new()
+		drop_button.text = "Выбросить"
+		drop_button.disabled = not can_manage_item
+		drop_button.custom_minimum_size = Vector2(55, 24)
+		drop_button.add_theme_font_size_override("font_size", 8)
+		drop_button.pressed.connect(_remove_inventory_item.bind(item_id, false))
+		actions.add_child(drop_button)
+		tile.add_child(actions)
 		grid.add_child(tile)
 	if keys.is_empty():
 		var empty := Label.new()
@@ -525,7 +553,8 @@ func _start_wave() -> void:
 	spawn_timer = 0.65
 	boss_spawned_this_wave = false
 	wave_enemies_spawned = 0
-	wave_kill_target = 12 + wave * 5
+	var wave_pressure := clampf(adaptive_difficulty, 0.78, 1.65)
+	wave_kill_target = maxi(8, int(round((12 + wave * 5) * wave_pressure)))
 	banner_timer = 3.0
 	wave_banner.text = "ВОЛНА %d" % wave
 	wave_banner.visible = true
@@ -549,8 +578,8 @@ func _spawn_enemy() -> void:
 		kind = "runner"
 	elif wave >= 3 and randf() < 0.25:
 		kind = ["zombie_girl", "nurse", "idol_zombie"].pick_random()
-	var health_scale := 1.0 + wave * 0.17
-	var speed_scale := 1.0 + wave * 0.025
+	var health_scale := (1.0 + wave * 0.17) * adaptive_difficulty
+	var speed_scale := (1.0 + wave * 0.025) * lerpf(0.92, 1.10, clampf((adaptive_difficulty - 0.8) / 0.8, 0.0, 1.0))
 	var hp := 3.0 * health_scale
 	var speed := 68.0 * speed_scale
 	if kind == "runner":
@@ -668,7 +697,7 @@ func _update_contact_damage(delta: float) -> void:
 				_trigger_items("on_dodge", {"position": enemy.global_position})
 				contact_timer = 0.25
 				return
-			var hit := 8.0 * (1.0 - armor)
+			var hit := 8.0 * adaptive_difficulty * (1.0 - armor)
 			if guardian_shield > 0.0:
 				hit *= 0.25
 			if enemy.get("enemy_kind") == "boss":
@@ -747,6 +776,17 @@ func _on_world_event_resolved(kind: String, _position: Vector2) -> void:
 	_update_hud()
 
 
+func _update_adaptive_difficulty() -> void:
+	var health_ratio := player_hp / maxf(max_hp, 1.0)
+	var survival_signal := (health_ratio - 0.55) * 0.9
+	var kill_signal := clampf((float(kills) / maxf(float(wave), 1.0) - 18.0) / 90.0, -0.25, 0.35)
+	var target := clampf(1.0 + survival_signal + kill_signal, 0.78, 1.65)
+	# Smooth response prevents one lucky wave from causing a sudden difficulty spike.
+	difficulty_trend = lerpf(difficulty_trend, target - adaptive_difficulty, 0.35)
+	adaptive_difficulty = clampf(adaptive_difficulty + difficulty_trend * 0.35, 0.78, 1.65)
+	previous_wave_hp = player_hp
+
+
 func _check_wave_complete() -> void:
 	var all_enemies_defeated := wave_enemies_spawned >= wave_kill_target and enemies.get_child_count() == 0
 	if not all_enemies_defeated and wave_time < wave_duration:
@@ -770,6 +810,7 @@ func _finish_wave() -> void:
 	wave_banner.text = "ВОЛНА ЗАВЕРШЕНА  •  ПЕРЕДЫШКА 7 СЕК."
 	wave_banner.visible = true
 	banner_timer = 3.0
+	_update_adaptive_difficulty()
 	player_hp = minf(max_hp, player_hp + 12.0)
 	var harvest_bonus := maxi(0, int(ceil((wave_duration - wave_time) * 0.12 * harvest_multiplier)))
 	materials += harvest_bonus
@@ -911,6 +952,12 @@ func _buy_shop_item(index: int) -> void:
 
 
 func _apply_shop_upgrade(upgrade_id: String) -> void:
+	if upgrade_id.begins_with("weapon_"):
+		var weapon_id := upgrade_id.trim_prefix("weapon_")
+		if player.add_weapon(weapon_id):
+			inventory[upgrade_id] = 1
+			_refresh_player_equipment()
+		return
 	var artifact := _get_item_definition(upgrade_id)
 	if not artifact.is_empty():
 		var owned := int(inventory.get(upgrade_id, 0))
@@ -1030,6 +1077,9 @@ func _unhandled_key_input(event: InputEvent) -> void:
 			if not menu_active and not shop_active and not level_up_active and not game_over and not pause_active:
 				_toggle_inventory()
 			return
+		if event.keycode == KEY_Q and not menu_active and not shop_active and not level_up_active and not game_over and not pause_active and not inventory_active:
+			_activate_artifact()
+			return
 		if event.keycode == KEY_F6:
 			bot_enabled = not bot_enabled
 			player.bot_enabled = bot_enabled
@@ -1085,7 +1135,7 @@ func _show_main_menu() -> void:
 	map_select.item_selected.connect(_on_map_selected)
 	stack.add_child(map_select)
 	var controls := Label.new()
-	controls.text = "WASD / стрелки — движение\nВсе оружия наводятся и стреляют автоматически\nF6 — автопилот  •  ESC — пауза"
+	controls.text = "WASD / стрелки — движение\nВсе установленные оружия наводятся автоматически\nQ — активный артефакт  •  F6 — автопилот  •  ESC — пауза"
 	controls.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	controls.add_theme_font_size_override("font_size", 12)
 	controls.add_theme_color_override("font_color", Color("#a7ada2"))
@@ -1379,7 +1429,7 @@ func _update_hud(_force: bool = true) -> void:
 	if wave_text != _hud_last_wave_text:
 		_hud_last_wave_text = wave_text
 		wave_label.text = wave_text
-	var stats_text := "УРОВЕНЬ %d   УБИЙСТВ %d   БОССОВ %d   МАТЕРИАЛЫ %d" % [level, kills, bosses_killed, materials]
+	var stats_text := "УРОВЕНЬ %d   УБИЙСТВ %d   БОССОВ %d   МАТЕРИАЛЫ %d   УГРОЗА x%.2f" % [level, kills, bosses_killed, materials, adaptive_difficulty]
 	if stats_text != _hud_last_stats_text:
 		_hud_last_stats_text = stats_text
 		stats_label.text = stats_text
@@ -1555,6 +1605,9 @@ func _write_bot_report(final_report: bool) -> void:
 		"upgrades": bot_upgrade_history.duplicate(),
 		"inventory": inventory.duplicate(true),
 		"materials": materials,
+		"adaptive_difficulty": snappedf(adaptive_difficulty, 0.01),
+		"active_artifact_cooldown": snappedf(active_artifact_cooldown, 0.1),
+		"weapon_loadout": player.weapon_nodes.map(func(weapon: Node2D) -> String: return str(weapon.weapon_id)),
 		"shop_active": shop_active,
 		"result": "defeat" if game_over else ("test_complete" if final_report and test_enabled else "running")
 	}
@@ -1587,17 +1640,83 @@ func _get_item_definition(item_id: String) -> Dictionary:
 
 
 func _get_any_item_definition(item_id: String) -> Dictionary:
+	if item_id.begins_with("weapon_"):
+		var weapon_titles := {"weapon_sidearm":"Пистолет", "weapon_shotgun":"Дробовик", "weapon_railgun":"Рельсотрон", "weapon_orbital":"Эхо-излучатель"}
+		return {"id": item_id, "title": str(weapon_titles.get(item_id, "Оружие")), "description": "Автоматическое оружие арсенала", "rarity": "Обычное", "category": "weapon", "cost": 10}
 	var definition := _get_item_definition(item_id)
 	if not definition.is_empty():
+		definition["category"] = str(definition.get("artifact_type", "passive"))
 		return definition
 	for upgrade in UPGRADES:
 		if str(upgrade.get("id", "")) == item_id:
-			return upgrade.duplicate(true)
+			var upgrade_definition := upgrade.duplicate(true)
+			upgrade_definition["category"] = "upgrade"
+			return upgrade_definition
 	return {}
+
+
+func _activate_artifact() -> void:
+	if active_artifact_cooldown > 0.0:
+		return
+	var activated := false
+	for item_id in inventory.keys():
+		var definition := _get_item_definition(str(item_id))
+		if str(definition.get("artifact_type", "passive")) != "active" or int(inventory[item_id]) <= 0:
+			continue
+		match str(definition.get("active_action", "")):
+			"repair_burst":
+				player_hp = minf(max_hp, player_hp + 22.0 * int(inventory[item_id]))
+			"shockwave":
+				_damage_enemies_in_radius(player.global_position, 230.0, damage * 5.0 * int(inventory[item_id]))
+		activated = true
+		active_artifact_cooldown = float(definition.get("active_cooldown", 30.0))
+		break
+	if activated:
+		_update_hud()
+
+
+func _remove_inventory_item(item_id: String, sell: bool) -> void:
+	if not item_id.begins_with("weapon_") and _get_item_definition(item_id).is_empty():
+		return
+	var owned := int(inventory.get(item_id, 0))
+	if owned <= 0:
+		return
+	if item_id.begins_with("weapon_"):
+		var weapon_id := item_id.trim_prefix("weapon_")
+		for weapon in player.weapon_nodes:
+			if is_instance_valid(weapon) and str(weapon.weapon_id) == weapon_id:
+				player.weapon_nodes.erase(weapon)
+				weapon.queue_free()
+				break
+		if sell:
+			materials += 6
+	else:
+		var definition := _get_item_definition(item_id)
+		if sell:
+			materials += maxi(1, int(floor(float(definition.get("cost", 4)) * 0.5)))
+	owned -= 1
+	if owned <= 0:
+		inventory.erase(item_id)
+	else:
+		inventory[item_id] = owned
+	_recalculate_artifact_bonuses()
+	_refresh_player_equipment()
+	_toggle_inventory()
+	_toggle_inventory()
+	_update_hud()
 
 
 func _build_shop_pool() -> Array[Dictionary]:
 	var pool: Array[Dictionary] = []
+	var weapon_stock := [
+		{"id":"weapon_sidearm","title":"Пистолет","description":"Быстрое точное оружие","rarity":"Обычное","cost":10},
+		{"id":"weapon_shotgun","title":"Дробовик","description":"Короткая очередь дроби с высоким уроном","rarity":"Редкое","cost":15},
+		{"id":"weapon_railgun","title":"Рельсотрон","description":"Медленный пробивной энергетический выстрел","rarity":"Эпическое","cost":20},
+		{"id":"weapon_orbital","title":"Эхо-излучатель","description":"Медленный энергетический снаряд по площади","rarity":"Эпическое","cost":18}
+	]
+	for weapon_offer in weapon_stock:
+		if int(inventory.get(str(weapon_offer.id), 0)) <= 0:
+			pool.append(weapon_offer.duplicate(true))
 	for upgrade in UPGRADES:
 		pool.append(upgrade.duplicate(true))
 	for definition in ItemCatalog.ITEMS:
@@ -1898,7 +2017,10 @@ func _save_run_checkpoint() -> void:
 		"artifact_damage_multiplier": artifact_damage_multiplier,
 		"artifact_attack_speed_multiplier": artifact_attack_speed_multiplier,
 		"artifact_move_speed_multiplier": artifact_move_speed_multiplier,
-		"artifact_luck": artifact_luck
+		"artifact_luck": artifact_luck,
+		"adaptive_difficulty": adaptive_difficulty,
+		"difficulty_trend": difficulty_trend,
+		"weapon_loadout": player.weapon_nodes.map(func(weapon: Node2D) -> String: return str(weapon.weapon_id))
 	}
 	var config := ConfigFile.new()
 	config.set_value("run", "valid", true)
@@ -1950,6 +2072,16 @@ func _continue_saved_run() -> void:
 	bot_damage_taken = float(state.get("bot_damage_taken", 0.0))
 	bot_last_hp = player_hp
 	inventory = state.get("inventory", {}).duplicate(true)
+	var saved_loadout: Array = state.get("weapon_loadout", ["sidearm", "shotgun", "railgun", "orbital"])
+	for weapon in player.weapon_nodes.duplicate():
+		if not saved_loadout.has(str(weapon.weapon_id)):
+			player.weapon_nodes.erase(weapon)
+			weapon.queue_free()
+	for weapon_id in saved_loadout:
+		player.add_weapon(str(weapon_id))
+		inventory["weapon_" + str(weapon_id)] = 1
+	adaptive_difficulty = clampf(float(state.get("adaptive_difficulty", 1.0)), 0.78, 1.65)
+	difficulty_trend = float(state.get("difficulty_trend", 0.0))
 	_refresh_player_equipment()
 	item_cooldowns = state.get("item_cooldowns", {}).duplicate(true)
 	artifact_damage_multiplier = float(state.get("artifact_damage_multiplier", 0.0))

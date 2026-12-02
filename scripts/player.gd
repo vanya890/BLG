@@ -49,20 +49,31 @@ func _process(delta: float) -> void:
 	queue_redraw()
 
 func _create_weapons() -> void:
-	var configs := [
-		["sidearm", "Пистолет", "bullet", 0.72, 0.8, 680.0, Color("#d6b36f")],
-		["shotgun", "Дробовик", "pellet", 1.65, 1.8, 490.0, Color("#d88a68")],
-		["railgun", "Рельсотрон", "rail", 2.45, 3.2, 980.0, Color("#8bd5df")],
-		["orbital", "Эхо-излучатель", "orb", 1.95, 1.35, 560.0, Color("#ae9bd4")]
-	]
-	for index in range(configs.size()):
-		var config: Array = configs[index]
-		var weapon: Node2D = WeaponScript.new()
-		weapon.configure(config[0], config[1], config[2], config[3], config[4], config[5], config[6])
-		weapon.position = Vector2(20.0 if index % 2 == 0 else -20.0, -7.0 + float(index) * 11.0)
-		weapon.z_index = 4 + index
-		add_child(weapon)
-		weapon_nodes.append(weapon)
+	for weapon_id in ["sidearm", "shotgun", "railgun", "orbital"]:
+		add_weapon(weapon_id)
+
+
+func add_weapon(weapon_id: String) -> bool:
+	for existing in weapon_nodes:
+		if is_instance_valid(existing) and str(existing.weapon_id) == weapon_id:
+			return false
+	var configs := {
+		"sidearm": ["Пистолет", "bullet", 0.72, 0.8, 680.0, Color("#d6b36f")],
+		"shotgun": ["Дробовик", "pellet", 1.65, 1.8, 490.0, Color("#d88a68")],
+		"railgun": ["Рельсотрон", "rail", 2.45, 3.2, 980.0, Color("#8bd5df")],
+		"orbital": ["Эхо-излучатель", "orb", 1.95, 1.35, 560.0, Color("#ae9bd4")]
+	}
+	if not configs.has(weapon_id):
+		return false
+	var config: Array = configs[weapon_id]
+	var weapon: Node2D = WeaponScript.new()
+	weapon.configure(weapon_id, str(config[0]), str(config[1]), float(config[2]), float(config[3]), float(config[4]), config[5])
+	var index := weapon_nodes.size()
+	weapon.position = Vector2(20.0 if index % 2 == 0 else -20.0, -7.0 + float(index) * 11.0)
+	weapon.z_index = 4 + index
+	add_child(weapon)
+	weapon_nodes.append(weapon)
+	return true
 
 func _physics_process(_delta: float) -> void:
 	var direction := bot_direction if bot_enabled else Vector2.ZERO
