@@ -16,15 +16,23 @@ var max_distance := 1800.0
 var _trail_phase := 0.0
 var return_target: Node2D
 var is_returning := false
+var spawn_initialized := false
+var spawn_position := Vector2.ZERO
+var debug_trajectory := false
+var last_physics_position := Vector2.ZERO
 
 
 func configure(p_direction: Vector2, p_damage: float, p_is_critical: bool = false, p_pierce: int = 0, p_curve_rate: float = 0.0) -> void:
 	direction = p_direction.normalized()
+	if direction.length_squared() < 0.0001:
+		direction = Vector2.RIGHT
 	rotation = direction.angle()
 	damage = p_damage
 	is_critical = p_is_critical
 	pierce_remaining = maxi(0, p_pierce)
 	curve_rate = p_curve_rate
+	spawn_initialized = true
+	spawn_position = global_position
 
 
 func set_projectile_kind(kind: String) -> void:
@@ -70,6 +78,10 @@ func set_projectile_kind(kind: String) -> void:
 
 
 func _ready() -> void:
+	# Projectiles are detached from parent transforms and fully initialized before
+	# entering the SceneTree. This prevents a one-frame spawn at the parent's origin.
+	top_level = true
+	last_physics_position = global_position
 	# CharacterBody2D.move_and_collide performs a swept shape query, so fast
 	# projectiles cannot tunnel through enemies when frame time spikes.
 	collision_layer = 0
@@ -84,13 +96,16 @@ func _ready() -> void:
 
 
 func _physics_process(delta: float) -> void:
-	if delta <= 0.0 or is_queued_for_deletion():
+	if not spawn_initialized or delta <= 0.0 or is_queued_for_deletion():
 		return
 	_trail_phase += delta
 	if projectile_kind == "orb":
 		queue_redraw()
 	if projectile_kind == "thrown" and not is_returning and traveled_distance >= max_distance * 0.5:
 		is_returning = true
+	if is_returning and not is_instance_valid(return_target):
+		queue_free()
+		return
 	if is_returning and is_instance_valid(return_target):
 		direction = global_position.direction_to(return_target.global_position)
 		if global_position.distance_squared_to(return_target.global_position) < 24.0 * 24.0:
@@ -138,6 +153,12 @@ func _physics_process(delta: float) -> void:
 	life -= delta
 	if life <= 0.0 or traveled_distance >= max_distance:
 		queue_free()
+	if debug_trajectory and is_inside_tree():
+		var step_distance := last_physics_position.distance_to(global_position)
+		var expected_step := speed * delta + 4.0
+		if step_distance > expected_step:
+			push_warning("Projectile trajectory discontinuity: %.2f px > %.2f px (kind=%s, spawn=%s, now=%s)" % [step_distance, expected_step, projectile_kind, spawn_position, global_position])
+		last_physics_position = global_position
 
 
 func _draw() -> void:

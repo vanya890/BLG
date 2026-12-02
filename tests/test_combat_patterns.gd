@@ -100,6 +100,16 @@ func _run() -> void:
 	_check(railgun.ammo_capacity == 4 and orbital.ammo_capacity == 8, "energy and echo weapons have distinct ammunition reserves")
 	var ammo_snapshot: Dictionary = game._get_weapon_ammo_state()
 	_check(ammo_snapshot.has("boomerang") and ammo_snapshot.has("artillery"), "checkpoint ammo snapshot includes every installed weapon family")
+	game.projectiles.position = Vector2(300.0, 180.0)
+	game._spawn_projectile(Vector2.RIGHT, "bullet", 5.0, Vector2.ZERO, 500.0)
+	var zero_origin_shot := game.projectiles.get_child(game.projectiles.get_child_count() - 1) as CharacterBody2D
+	_check(zero_origin_shot.top_level and zero_origin_shot.spawn_initialized, "projectile is fully initialized and detached from parent transforms before entering the scene tree")
+	_check(zero_origin_shot.global_position.is_zero_approx(), "an explicit world-origin muzzle position is not replaced by the player position")
+	var projectile_count_before_invalid_direction := game.projectiles.get_child_count()
+	game._spawn_projectile(Vector2.ZERO, "bullet", 5.0, Vector2.ZERO, 500.0)
+	_check(game.projectiles.get_child_count() == projectile_count_before_invalid_direction, "zero-length aim vectors are rejected instead of creating stationary projectiles")
+	zero_origin_shot.queue_free()
+	game.projectiles.position = Vector2.ZERO
 	var summoner := EnemyScript.new()
 	game.enemies.add_child(summoner)
 	summoner.setup(game.player, 100.0, 0.0, "summoner", 4)
@@ -210,6 +220,17 @@ func _run() -> void:
 	returning_blade.configure(Vector2.RIGHT, 5.0, false, 1, 0.0)
 	await physics_frame
 	_check(returning_blade.is_returning, "thrown blades switch to a return trajectory after reaching their outbound range")
+	var temporary_owner := Node2D.new()
+	game.add_child(temporary_owner)
+	var orphaned_blade := ProjectileScript.new()
+	orphaned_blade.set_projectile_kind("thrown")
+	orphaned_blade.configure(Vector2.RIGHT, 5.0, false, 1)
+	orphaned_blade.return_target = temporary_owner
+	orphaned_blade.is_returning = true
+	game.projectiles.add_child(orphaned_blade)
+	temporary_owner.queue_free()
+	await physics_frame
+	_check(not is_instance_valid(orphaned_blade) or orphaned_blade.is_queued_for_deletion(), "returning projectiles despawn safely when their owner disappears")
 
 	var miss := ProjectileScript.new()
 	miss.set_projectile_kind("bullet")

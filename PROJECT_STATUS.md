@@ -1,5 +1,14 @@
 # Last Stand — Project Status
 
+## Последний инженерный проход — projectile lifecycle и runtime profiler
+- Spawn projectile теперь инициализирует все параметры до SceneTree, использует `top_level`, корректно принимает явную позицию `Vector2.ZERO`, отклоняет нулевое направление на spawn API и безопасно удаляет возвращающийся снаряд при потере владельца.
+- Добавлен диагностический контроль скачков траектории.
+- Новый `scripts/runtime_profiler.gd`: 5-секундные окна, hot-scope timing (calls/total/avg/max), script/class instance census, Godot memory/object/physics/render counters и дополнительные live entity counts. Включается для bot/test runs или `PROFILER_ENABLED=1`.
+- Инструментированы EnemyDirector, arsenal targeting/fire, contact damage и projectile spawn. Автоматический профайлинг всех GDScript функций пока не реализован.
+- Godot editor scan PASS; combat 49 assertions PASS; profiler tests PASS; shop 63 assertions PASS; Design Studio PASS. Bot 60s seed 42121: wave 3, 76 kills, level 5, HP 120/120.
+- GUI/browser replay projectile families всё ещё требуется; не заявлять окончательное устранение всех визуальных телепортаций до такого теста.
+- Отчёт: `reports/PROJECTILE_PROFILER_PASS_2026-12-02.md`.
+
 ## Единый backlog требований
 - Все текущие идеи и незакрытые задачи зафиксированы в `ROADMAP_BACKLOG.md` (2026-12-02). Документ разделяет уже реализованное, известные ограничения, P0/P1/P2 и критерии готовности.
 - Следующий технический этап начинается с аудита жизненного цикла снарядов и построения профайлера; массовое расширение эффектов/ECS до измерения baseline не начинать.

@@ -13,6 +13,7 @@ const CharacterCatalog = preload("res://scripts/character_catalog.gd")
 const WorldEventScript = preload("res://scripts/world_event.gd")
 const TurretScript = preload("res://scripts/turret.gd")
 const ImpactEffectScript = preload("res://scripts/impact_effect.gd")
+const RuntimeProfilerScript = preload("res://scripts/runtime_profiler.gd")
 const RUN_SAVE_PATH := "user://last_run.cfg"
 const SETTINGS_PATH := "user://settings.cfg"
 
@@ -177,6 +178,9 @@ var _perf_last_min_fps := 0.0
 var _perf_avg_frame_ms := 0.0
 var _perf_max_frame_ms := 0.0
 var _perf_last_max_frame_ms := 0.0
+var runtime_profiler: RefCounted
+var profiler_snapshot: Dictionary = {}
+var profiler_enabled := false
 
 # Automated test harness configuration (provided by test_runner.ps1).
 var test_enabled := false
@@ -191,6 +195,7 @@ var test_finish_guard := false
 
 func _ready() -> void:
 	process_mode = Node.PROCESS_MODE_ALWAYS
+	runtime_profiler = RuntimeProfilerScript.new()
 	test_enabled = OS.get_environment("TEST_ENABLED") == "1"
 	test_start_condition = OS.get_environment("TEST_START") if not OS.get_environment("TEST_START").is_empty() else "ready"
 	test_end_condition = OS.get_environment("TEST_END") if not OS.get_environment("TEST_END").is_empty() else "duration"
@@ -206,6 +211,7 @@ func _ready() -> void:
 	bot_run_started_at = Time.get_datetime_string_from_system()
 	bot_random_mode = OS.get_cmdline_user_args().has("--bot-random") or OS.get_environment("BOT_RANDOM") == "1"
 	bot_enabled = OS.get_cmdline_user_args().has("--bot") or bot_random_mode or OS.get_environment("BOT_ENABLED") == "1"
+	profiler_enabled = OS.get_environment("PROFILER_ENABLED") == "1" or bot_enabled or test_enabled
 	for argument in OS.get_cmdline_user_args():
 		if argument.begins_with("--character="):
 			selected_character = argument.trim_prefix("--character=")
@@ -235,6 +241,8 @@ func _process(delta: float) -> void:
 		return
 	if is_instance_valid(player) and is_instance_valid(enemies):
 		enemy_ai_ms = EnemyDirectorScript.update_group_steering(enemies.get_children(), player.global_position)
+		if profiler_enabled:
+			runtime_profiler.record_sample("enemy_director", enemy_ai_ms)
 		_enemy_ai_time_sum += enemy_ai_ms
 		_enemy_ai_sample_count += 1
 		_enemy_ai_max_ms = maxf(_enemy_ai_max_ms, enemy_ai_ms)
@@ -243,6 +251,8 @@ func _process(delta: float) -> void:
 	_perf_frame_time_sum += delta
 	_perf_min_fps = minf(_perf_min_fps, 1.0 / maxf(delta, 0.0001))
 	_perf_max_frame_ms = maxf(_perf_max_frame_ms, delta * 1000.0)
+	if profiler_enabled and runtime_profiler.advance(delta):
+		profiler_snapshot = runtime_profiler.capture(world, {"enemy_count": enemies.get_child_count(), "projectile_count": projectiles.get_child_count(), "xp_orb_count": orbs.get_child_count()})
 	if _perf_sample_elapsed >= 5.0:
 		_perf_avg_fps = float(_perf_frame_count) / maxf(_perf_frame_time_sum, 0.0001)
 		_perf_last_min_fps = _perf_min_fps
@@ -290,9 +300,15 @@ func _process(delta: float) -> void:
 	if spawn_timer <= 0.0 and wave_enemies_spawned < wave_kill_target:
 		_spawn_enemy()
 		spawn_timer = maxf(0.16, 0.62 - wave * 0.018)
+	var arsenal_started_usec := Time.get_ticks_usec()
 	_update_arsenal(delta)
+	if profiler_enabled:
+		runtime_profiler.record_sample("arsenal_targeting_and_fire", float(Time.get_ticks_usec() - arsenal_started_usec) / 1000.0)
 	_update_world_events(delta)
+	var contact_started_usec := Time.get_ticks_usec()
 	_update_contact_damage(delta)
+	if profiler_enabled:
+		runtime_profiler.record_sample("contact_damage_scan", float(Time.get_ticks_usec() - contact_started_usec) / 1000.0)
 	var frame_damage := maxf(0.0, bot_last_hp - player_hp)
 	bot_damage_taken += frame_damage
 	wave_damage_taken += frame_damage
@@ -969,11 +985,15 @@ func _on_turret_fire(origin: Vector2, direction: Vector2, shot_damage: float, sh
 	_spawn_projectile(direction, projectile_kind, shot_damage, origin, shot_speed)
 
 
-func _spawn_projectile(direction: Vector2, kind: String = "bullet", shot_damage: float = -1.0, origin: Vector2 = Vector2.ZERO, shot_speed: float = -1.0, pierce: int = 0, curve_rate: float = 0.0) -> void:
+func _spawn_projectile(direction: Vector2, kind: String = "bullet", shot_damage: float = -1.0, origin: Variant = null, shot_speed: float = -1.0, pierce: int = 0, curve_rate: float = 0.0) -> void:
+	var spawn_started_usec := Time.get_ticks_usec()
+	if direction.length_squared() < 0.0001 or not is_instance_valid(projectiles):
+		return
 	var projectile := ProjectileScript.new()
+	projectile.top_level = true
 	projectile.set_projectile_kind(kind)
-	projectiles.add_child(projectile)
-	projectile.global_position = origin if origin != Vector2.ZERO else player.global_position
+	var spawn_origin: Vector2 = origin if origin is Vector2 else player.global_position
+	projectile.global_position = spawn_origin
 	var final_damage := shot_damage if shot_damage > 0.0 else damage * (1.0 + artifact_damage_multiplier)
 	var was_critical := randf() < minf(0.85, crit_chance + artifact_luck * 0.001)
 	if was_critical:
@@ -985,6 +1005,10 @@ func _spawn_projectile(direction: Vector2, kind: String = "bullet", shot_damage:
 	projectile.explosion_requested.connect(_on_projectile_explosion)
 	if kind == "thrown":
 		projectile.return_target = player
+	# Enter the tree only after every simulation and visual field is initialized.
+	projectiles.add_child(projectile)
+	if profiler_enabled:
+		runtime_profiler.record_sample("projectile_spawn", float(Time.get_ticks_usec() - spawn_started_usec) / 1000.0)
 
 
 func _on_enemy_died(world_position: Vector2, xp_value: int) -> void:
@@ -2040,7 +2064,8 @@ func _write_bot_report(final_report: bool) -> void:
 			"avg_frame_ms_5s": snappedf(_perf_avg_frame_ms, 0.1),
 			"max_frame_ms_5s": snappedf(_perf_last_max_frame_ms, 0.1),
 			"enemy_group_ai_avg_ms_5s": snappedf(_enemy_ai_avg_ms, 0.01),
-			"enemy_group_ai_max_ms_5s": snappedf(_enemy_ai_last_max_ms, 0.01)
+			"enemy_group_ai_max_ms_5s": snappedf(_enemy_ai_last_max_ms, 0.01),
+			"runtime_profiler": profiler_snapshot if not profiler_snapshot.is_empty() else runtime_profiler.get_last_snapshot()
 		},
 		"damage": damage,
 		"attack_interval": attack_interval,
