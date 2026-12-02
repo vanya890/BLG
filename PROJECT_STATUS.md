@@ -167,3 +167,4 @@
 - Browser runtime visual QA is not yet confirmed; procedural character art still needs review in a real window/browser.
 
 - Final regression after correcting aim vector to originate at each weapon muzzle: editor scan PASS; startup PASS (20261202-135030-2590d652); first-wave-to-shop PASS (20261202-135040-9037569b); 180-second survival PASS (20261202-135051-bcc4bf36: wave 6, 166 kills, one boss, 100 HP, 3/3 spawned events resolved, no stderr errors).
+- Published commit 9d85d67 to main. GitHub Actions build and GitHub Pages deployment PASS (run 46865456360); /game/, index.js, index.wasm and index.pck all return HTTP 200. Public game URL: https://vanya890.github.io/BLG/game/.
