@@ -28,8 +28,16 @@ func _run() -> void:
 	_check(responsive_panel.scale.x < 1.0 and responsive_panel.position.x >= 0.0 and responsive_panel.position.y >= 0.0, "modal panels fit inside a narrow portrait viewport")
 	game._fit_center_panel(responsive_panel, Vector2(560.0, 490.0), Vector2(960.0, 540.0))
 	_check(responsive_panel.scale.x <= 1.0 and responsive_panel.position.x >= 0.0 and responsive_panel.position.y >= 0.0, "modal panels fit inside a short landscape viewport")
+	game._on_viewport_resized(Vector2(390.0, 844.0))
+	var hud_stack := game.hud_panel.get_child(0) as VBoxContainer
+	_check(not hud_stack.get_child(8).visible and not game.controls_label.visible, "portrait browser layout hides secondary HUD rows to preserve play space")
+	_check(game.hud_panel.position.x >= 0.0 and game.hud_panel.position.y >= 0.0, "compact portrait HUD remains inside the viewport")
+	game._on_viewport_resized(Vector2(844.0, 390.0))
+	_check(not game.controls_label.visible and game.inventory_strip.visible and game.inventory_strip.position.y + game.inventory_strip.size.y <= 390.0, "short landscape browser layout keeps the inventory strip inside the viewport")
+	game._on_viewport_resized(Vector2(1280.0, 720.0))
+	_check(hud_stack.get_child(8).visible and game.controls_label.visible, "wide desktop layout restores detailed HUD rows")
 	_check(game.menu_active, "main menu initialized")
-	_check(game.player.weapon_nodes.size() == 4, "four initial weapons exist")
+	_check(game.player.weapon_nodes.size() == 1, "a new run starts with one sidearm only")
 	var passive_catalog := game._build_shop_pool("artifact_passive")
 	var active_catalog := game._build_shop_pool("artifact_active")
 	var unique_catalog := game._build_shop_pool("artifact_unique")
@@ -103,6 +111,23 @@ func _run() -> void:
 	_check(game.inventory_active, "inventory remains open after item management")
 	game._close_inventory()
 
+	# Free XP level-ups remain a separate progression track from paid shop upgrades.
+	var level_before_free_pick := game.level
+	var damage_before_free_pick := game.damage
+	game.xp = 0
+	game.xp_to_next = 5
+	game._show_level_up()
+	_check(game.level_up_active and game.get_tree().paused, "normal XP level-up pauses the wave for a free choice")
+	game._apply_upgrade({"id":"damage"}, game.level_up_panel)
+	_check(game.level == level_before_free_pick + 1 and game.damage > damage_before_free_pick, "free level-up applies its own upgrade and advances the XP level")
+	_check(not game.level_up_active and not game.get_tree().paused, "free level-up returns control to the active run")
+
+	# Duplicate copies fuse into a higher-tier weapon rather than being rejected.
+	game._apply_shop_upgrade("weapon_sidearm")
+	_check(int(game.inventory.get("weapon_sidearm", 0)) == 2, "duplicate weapon copies are tracked as separate inventory instances")
+	game._merge_weapon("weapon_sidearm")
+	_check(int(game.inventory.get("weapon_sidearm", 0)) == 1, "fusion consumes two copies and leaves one upgraded weapon")
+	_check(game.player.weapon_nodes.size() == 1 and int(game.player.weapon_nodes[0].weapon_tier) == 2, "two matching weapons fuse into tier two")
 	# Selling a weapon removes its live node, and the shop can restore it.
 	var materials_before_weapon_sale := game.materials
 	game._remove_inventory_item("weapon_sidearm", true)
@@ -131,6 +156,12 @@ func _run() -> void:
 		if is_instance_valid(weapon) and str(weapon.weapon_id) == "sidearm":
 			sidearm_count += 1
 	_check(sidearm_count == 1, "repurchased weapon returns to the live arsenal")
+	game._apply_shop_upgrade("weapon_scrap_blade")
+	var melee_count := 0
+	for owned_weapon in game.player.weapon_nodes:
+		if bool(owned_weapon.get("is_melee")):
+			melee_count += 1
+	_check(melee_count == 1, "melee weapon can be acquired independently from ranged weapons")
 	_check(bool(game.shop_offers[0].bought), "purchased shop card is marked as bought")
 
 	game.shop_offer_groups["upgrade"] = [{

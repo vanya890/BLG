@@ -32,13 +32,16 @@ func _run() -> void:
 	root.add_child(game)
 	game.get_tree().paused = false
 	await process_frame
-	_check(game.player.weapon_nodes.size() == 4, "all four automatic weapons are initialized")
+	_check(game.player.weapon_nodes.size() == 1, "a new run starts with exactly one weapon")
 	_check(game._is_boss_wave(5) and game._is_boss_wave(10) and game._is_boss_wave(15), "a boss is scheduled every fifth wave")
 	_check(not game._is_boss_wave(4) and not game._is_boss_wave(6), "non-fifth waves do not schedule the guaranteed boss")
 	_check(game._is_swarm_wave(4) and game._is_swarm_wave(8), "every fourth non-boss wave is a swarm wave")
 	_check(not game._is_swarm_wave(5) and not game._is_swarm_wave(10), "boss waves are not replaced by swarm waves")
 
 	var sidearm = _find_weapon(game, "sidearm")
+	game.player.add_weapon("shotgun")
+	game.player.add_weapon("railgun")
+	game.player.add_weapon("orbital")
 	var shotgun = _find_weapon(game, "shotgun")
 	var railgun = _find_weapon(game, "railgun")
 	var orbital = _find_weapon(game, "orbital")
@@ -59,13 +62,15 @@ func _run() -> void:
 		if absf(float(shot.curve_rate)) > 0.1:
 			orbital_curves += 1
 	_check(orbital_shots.size() == 3 and orbital_curves == 3, "orbital emitter fires three curved projectiles")
-	for weapon_id in ["flamethrower", "tesla_coil", "grenade_launcher", "artillery", "boomerang"]:
+	for weapon_id in ["flamethrower", "tesla_coil", "grenade_launcher", "artillery", "boomerang", "scrap_blade"]:
 		_check(game.player.add_weapon(weapon_id), "%s can be installed without replacing other weapons" % weapon_id)
 	var flame = _find_weapon(game, "flamethrower")
 	var tesla = _find_weapon(game, "tesla_coil")
 	var grenade = _find_weapon(game, "grenade_launcher")
 	var artillery = _find_weapon(game, "artillery")
 	var boomerang = _find_weapon(game, "boomerang")
+	var scrap_blade = _find_weapon(game, "scrap_blade")
+	_check(is_instance_valid(scrap_blade) and scrap_blade.is_melee and scrap_blade.build_volley(Vector2.RIGHT).size() == 1, "scrap blade is a real melee weapon without ammunition")
 	_check(flame.build_volley(Vector2.RIGHT).size() == 5, "fire weapon emits a short-range flame fan")
 	_check(tesla.build_volley(Vector2.RIGHT).size() == 1, "electric weapon emits a focused arc bolt")
 	_check(grenade.build_volley(Vector2.RIGHT).size() == 1 and artillery.build_volley(Vector2.RIGHT).size() == 1, "explosive and artillery weapons fire heavy shells")
@@ -112,6 +117,9 @@ func _run() -> void:
 	game.enemies.add_child(enemy)
 	enemy.setup(game.player, 100.0, 0.0, "grunt", 1)
 	enemy.global_position = Vector2(90.0, 0.0)
+	var melee_health_before := enemy.health
+	game._perform_melee_attack(scrap_blade, Vector2.RIGHT, 1.0)
+	_check(enemy.health < melee_health_before, "melee weapon deals damage in a directional arc")
 	var crowd_member := EnemyScript.new()
 	game.enemies.add_child(crowd_member)
 	crowd_member.setup(game.player, 100.0, 0.0, "grunt", 1)

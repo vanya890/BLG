@@ -289,7 +289,7 @@ func _process(delta: float) -> void:
 	attack_timer -= delta
 	if spawn_timer <= 0.0 and wave_enemies_spawned < wave_kill_target:
 		_spawn_enemy()
-		spawn_timer = maxf(0.28, 1.05 - wave * 0.035)
+		spawn_timer = maxf(0.16, 0.62 - wave * 0.018)
 	_update_arsenal(delta)
 	_update_world_events(delta)
 	_update_contact_damage(delta)
@@ -429,31 +429,47 @@ func _create_hud() -> void:
 
 func _fit_center_panel(panel: Control, desired_size: Vector2, viewport_override: Vector2 = Vector2.ZERO) -> void:
 	var viewport_size := viewport_override if viewport_override.x > 0.0 and viewport_override.y > 0.0 else get_viewport_rect().size
-	var available := Vector2(maxf(220.0, viewport_size.x - 24.0), maxf(220.0, viewport_size.y - 24.0))
+	var available := Vector2(maxf(1.0, viewport_size.x - 20.0), maxf(1.0, viewport_size.y - 20.0))
 	var fit_scale := minf(1.0, minf(available.x / desired_size.x, available.y / desired_size.y))
+	# Scale around the center so fixed-content modals remain usable in embedded browser tabs.
 	panel.custom_minimum_size = desired_size
 	panel.size = desired_size
 	panel.scale = Vector2.ONE * fit_scale
 	panel.position = (viewport_size - desired_size * fit_scale) * 0.5
 
 
-func _on_viewport_resized() -> void:
-	var viewport_size := get_viewport_rect().size
+func _on_viewport_resized(viewport_override: Vector2 = Vector2.ZERO) -> void:
+	var viewport_size := viewport_override if viewport_override.x > 0.0 and viewport_override.y > 0.0 else get_viewport_rect().size
 	if is_instance_valid(hud_panel):
-		hud_panel.position = Vector2(12.0, 12.0)
-		hud_panel.custom_minimum_size.x = clampf(viewport_size.x - 24.0, 180.0, 365.0)
+		hud_panel.position = Vector2(8.0, 8.0)
+		hud_panel.custom_minimum_size = Vector2(clampf(viewport_size.x - 16.0, 120.0, 365.0), 0.0)
+		var hud_stack := hud_panel.get_child(0) as VBoxContainer
+		var compact_hud := viewport_size.x < 620.0 or viewport_size.y < 500.0
+		if is_instance_valid(hud_stack) and hud_stack.get_child_count() >= 9:
+			hud_stack.add_theme_constant_override("separation", 2 if compact_hud else 5)
+			hud_stack.get_child(0).visible = viewport_size.x >= 300.0
+			hud_stack.get_child(1).visible = viewport_size.x >= 560.0 and viewport_size.y >= 460.0
+			hud_stack.get_child(4).visible = viewport_size.x >= 520.0
+			hud_stack.get_child(8).visible = viewport_size.x >= 620.0 and viewport_size.y >= 500.0
+			for index in [2, 3, 5, 7]:
+				var hud_label := hud_stack.get_child(index) as Label
+				if is_instance_valid(hud_label):
+					hud_label.add_theme_font_size_override("font_size", 11 if compact_hud else (19 if index == 2 else 18 if index == 3 else 12))
 	if is_instance_valid(wave_banner):
 		wave_banner.position = Vector2(0.0, 12.0)
 		wave_banner.size = Vector2(viewport_size.x, 54.0)
 	if is_instance_valid(controls_label):
-		controls_label.position = Vector2(12.0, maxf(250.0, viewport_size.y - 82.0))
+		controls_label.visible = viewport_size.x >= 520.0 and viewport_size.y >= 500.0
+		controls_label.position = Vector2(8.0, maxf(220.0, viewport_size.y - 72.0))
 		controls_label.size = Vector2(maxf(220.0, viewport_size.x - 24.0), 30.0)
 		controls_label.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	if is_instance_valid(inventory_hint_label):
-		inventory_hint_label.position = Vector2(12.0, maxf(270.0, viewport_size.y - 52.0))
+		inventory_hint_label.visible = viewport_size.y >= 320.0
+		inventory_hint_label.position = Vector2(8.0, maxf(240.0, viewport_size.y - 74.0))
 	if is_instance_valid(inventory_strip):
-		inventory_strip.position = Vector2(12.0, maxf(292.0, viewport_size.y - 28.0))
-		inventory_strip.size = Vector2(maxf(220.0, viewport_size.x - 24.0), 24.0)
+		inventory_strip.visible = viewport_size.y >= 320.0
+		inventory_strip.position = Vector2(8.0, maxf(260.0, viewport_size.y - 50.0))
+		inventory_strip.size = Vector2(maxf(120.0, viewport_size.x - 16.0), 22.0)
 		inventory_strip.clip_contents = true
 	if is_instance_valid(main_menu_panel):
 		_fit_center_panel(main_menu_panel, Vector2(520.0, 600.0))
@@ -612,6 +628,13 @@ func _toggle_inventory() -> void:
 		sell_button.add_theme_font_size_override("font_size", 8)
 		sell_button.pressed.connect(_remove_inventory_item.bind(item_id, true))
 		actions.add_child(sell_button)
+		if item_id.begins_with("weapon_") and _get_merge_pair(item_id.trim_prefix("weapon_")).size() == 2:
+			var merge_button := Button.new()
+			merge_button.text = "СЛИТЬ ×2"
+			merge_button.custom_minimum_size = Vector2(116, 24)
+			merge_button.add_theme_font_size_override("font_size", 8)
+			merge_button.pressed.connect(_merge_weapon.bind(item_id))
+			tile.add_child(merge_button)
 		var drop_button := Button.new()
 		drop_button.text = "Выбросить"
 		drop_button.disabled = not can_manage_item
@@ -632,6 +655,51 @@ func _toggle_inventory() -> void:
 	close_button.custom_minimum_size = Vector2(0, 40)
 	close_button.pressed.connect(_close_inventory)
 	stack.add_child(close_button)
+
+func _get_merge_pair(weapon_id: String) -> Array[Node2D]:
+	var tier_groups: Dictionary = {}
+	for weapon in player.weapon_nodes:
+		if not is_instance_valid(weapon) or str(weapon.weapon_id) != weapon_id:
+			continue
+		var tier := int(weapon.weapon_tier)
+		if tier >= 5:
+			continue
+		if not tier_groups.has(tier):
+			tier_groups[tier] = []
+		tier_groups[tier].append(weapon)
+	var tiers: Array = tier_groups.keys()
+	tiers.sort()
+	for tier in tiers:
+		var matching: Array = tier_groups[tier]
+		if matching.size() >= 2:
+			return [matching[0], matching[1]]
+	return []
+
+
+func _merge_weapon(inventory_id: String) -> void:
+	if not inventory_id.begins_with("weapon_") or int(inventory.get(inventory_id, 0)) < 2:
+		return
+	var weapon_id := inventory_id.trim_prefix("weapon_")
+	var pair := _get_merge_pair(weapon_id)
+	if pair.size() != 2:
+		return
+	var target_tier := int(pair[0].weapon_tier) + 1
+	for candidate in pair:
+		player.weapon_nodes.erase(candidate)
+		candidate.queue_free()
+	if player.add_weapon(weapon_id):
+		var upgraded: Node2D = player.weapon_nodes.back()
+		upgraded.set_tier(target_tier)
+		inventory[inventory_id] = int(inventory[inventory_id]) - 1
+		if int(inventory[inventory_id]) <= 0:
+			inventory.erase(inventory_id)
+	player._rearrange_weapons()
+	_refresh_player_equipment()
+	if inventory_active:
+		_close_inventory()
+		_toggle_inventory()
+	_update_hud()
+
 
 func _close_inventory() -> void:
 	if is_instance_valid(inventory_panel):
@@ -692,14 +760,15 @@ func _start_wave() -> void:
 	boss_spawned_this_wave = false
 	wave_enemies_spawned = 0
 	var wave_pressure := clampf(adaptive_difficulty, 0.78, 1.65)
-	wave_kill_target = maxi(8, int(round((10 + wave * 4) * wave_pressure)))
+	# Roughly 2.2x the previous population, with a faster spawn cadence.
+	wave_kill_target = maxi(22, int(round((22 + wave * 8) * wave_pressure)))
 	swarm_wave_active = _is_swarm_wave(wave)
 	cursed_wave_active = false
 	cursed_boss_pending = false
 	var curse_level := _get_curse_level()
 	if swarm_wave_active:
-		wave_kill_target = int(ceil(float(wave_kill_target) * 1.55))
-		spawn_timer = 0.28
+		wave_kill_target = int(ceil(float(wave_kill_target) * 1.65))
+		spawn_timer = 0.18
 	if _should_spawn_cursed_wave(wave, curse_level, randf()):
 		cursed_wave_active = true
 		wave_kill_target = int(ceil(float(wave_kill_target) * (1.0 + 0.24 * float(curse_level))))
@@ -739,9 +808,9 @@ func _spawn_enemy() -> void:
 	elif wave >= 3 and randf() < 0.25:
 		kind = ["zombie_girl", "nurse", "idol_zombie"].pick_random()
 	var health_scale := _get_enemy_health_scale()
-	var speed_scale := (1.0 + wave * 0.025) * lerpf(0.92, 1.10, clampf((adaptive_difficulty - 0.8) / 0.8, 0.0, 1.0))
+	var speed_scale := (1.0 + wave * 0.028) * lerpf(0.96, 1.16, clampf((adaptive_difficulty - 0.8) / 0.8, 0.0, 1.0))
 	var hp := 3.0 * health_scale
-	var speed := 68.0 * speed_scale
+	var speed := 78.0 * speed_scale
 	if kind == "runner":
 		hp *= 0.65
 		speed *= 1.8
@@ -849,19 +918,41 @@ func _update_arsenal(delta: float) -> void:
 		weapon.fire_interval = maxf(0.16, weapon.base_fire_interval * (attack_interval / 0.7) / maxf(0.25, 1.0 + artifact_attack_speed_multiplier))
 		if weapon.tick(delta):
 			var muzzle_position: Vector2 = weapon.get_muzzle_position()
-			var direction: Vector2 = muzzle_position.direction_to(nearest.global_position)
-			var extra_shots := multishot if weapon.weapon_id == "sidearm" else 1
-			for shot in weapon.build_volley(direction, extra_shots):
-				var shot_direction: Vector2 = shot.get("direction", direction)
-				var shot_damage: float = base_damage * float(weapon.damage_scale) * float(shot.get("damage_scale", 1.0))
-				var shot_speed: float = float(weapon.projectile_speed) * float(shot.get("speed_scale", 1.0))
-				_spawn_projectile(shot_direction, weapon.projectile_kind, shot_damage, muzzle_position, shot_speed, int(shot.get("pierce", 0)), float(shot.get("curve_rate", 0.0)))
+			var direction: Vector2 = player.global_position.direction_to(nearest.global_position)
+			if bool(weapon.get("is_melee")):
+				_perform_melee_attack(weapon, direction, base_damage)
+			else:
+				var extra_shots := multishot if weapon.weapon_id == "sidearm" else 1
+				for shot in weapon.build_volley(direction, extra_shots):
+					var shot_direction: Vector2 = shot.get("direction", direction)
+					var shot_damage: float = base_damage * float(weapon.damage_scale) * float(shot.get("damage_scale", 1.0))
+					var shot_speed: float = float(weapon.projectile_speed) * float(shot.get("speed_scale", 1.0))
+					_spawn_projectile(shot_direction, weapon.projectile_kind, shot_damage, muzzle_position, shot_speed, int(shot.get("pierce", 0)), float(shot.get("curve_rate", 0.0)))
 			_trigger_items("on_volley", {"direction": direction, "weapon": weapon.weapon_id})
 	if drone_level > 0:
 		attack_timer -= delta
 		if attack_timer <= 0.0:
 			_spawn_projectile(player.global_position.direction_to(nearest.global_position), "bullet", base_damage * 0.45, player.global_position, 720.0)
 			attack_timer = maxf(0.2, 0.7 / float(drone_level))
+
+
+func _perform_melee_attack(weapon: Node2D, direction: Vector2, base_damage: float) -> void:
+	var hit_count := 0
+	var attack_range := 94.0 + float(weapon.weapon_tier - 1) * 8.0
+	var half_arc := 0.92
+	for enemy in enemies.get_children():
+		if not is_instance_valid(enemy) or bool(enemy.get("is_dead")):
+			continue
+		var offset: Vector2 = enemy.global_position - player.global_position
+		var distance := offset.length()
+		if distance > attack_range or distance < 0.01:
+			continue
+		if absf(wrapf(offset.angle() - direction.angle(), -PI, PI)) > half_arc:
+			continue
+		enemy.take_damage(base_damage * float(weapon.damage_scale))
+		hit_count += 1
+	weapon.muzzle_flash = 0.16 if hit_count > 0 else 0.08
+	weapon.queue_redraw()
 
 
 func _deploy_turret(position: Vector2, duration: float, power: float, interval: float, tint: Color, max_range: float = 430.0, support: bool = true) -> void:
@@ -1094,8 +1185,8 @@ func _open_shop(harvest_bonus: int) -> void:
 		shop_offers.append(offer.duplicate(true))
 	get_tree().paused = true
 	shop_panel = PanelContainer.new()
-	_fit_center_panel(shop_panel, Vector2(560.0, 490.0))
-	shop_panel.custom_minimum_size = Vector2(560, 490)
+	_fit_center_panel(shop_panel, Vector2(520.0, 450.0))
+	shop_panel.custom_minimum_size = Vector2(520, 450)
 	shop_panel.add_theme_stylebox_override("panel", _panel_style(Color("#303b3a"), Color("#e6b85c")))
 	ui_root.add_child(shop_panel)
 	var stack := VBoxContainer.new()
@@ -1116,19 +1207,19 @@ func _open_shop(harvest_bonus: int) -> void:
 	tabs.add_theme_constant_override("separation", 4)
 	stack.add_child(tabs)
 	var tab_definitions := [
-		{"id":"weapon", "title":"ОРУЖИЕ"},
+		{"id":"weapon", "title":"ОРУЖ."},
 		{"id":"upgrade", "title":"СТАТЫ"},
-		{"id":"artifact_passive", "title":"ПАССИВНЫЕ"},
-		{"id":"artifact_active", "title":"АКТИВНЫЕ"},
-		{"id":"artifact_unique", "title":"УНИКАЛЬНЫЕ"}
+		{"id":"artifact_passive", "title":"ПАСС."},
+		{"id":"artifact_active", "title":"АКТИВ."},
+		{"id":"artifact_unique", "title":"УНИК."}
 	]
 	for tab_data in tab_definitions:
 		var category_id := str(tab_data.id)
 		var tab_button := Button.new()
 		tab_button.text = str(tab_data.title)
 		tab_button.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-		tab_button.custom_minimum_size = Vector2(0, 34)
-		tab_button.add_theme_font_size_override("font_size", 9)
+		tab_button.custom_minimum_size = Vector2(0, 30)
+		tab_button.add_theme_font_size_override("font_size", 8)
 		tab_button.pressed.connect(_select_shop_category.bind(category_id))
 		shop_tab_buttons[category_id] = tab_button
 		tabs.add_child(tab_button)
@@ -1140,12 +1231,12 @@ func _open_shop(harvest_bonus: int) -> void:
 	footer.add_theme_constant_override("separation", 10)
 	stack.add_child(footer)
 	shop_reroll_button = Button.new()
-	shop_reroll_button.custom_minimum_size = Vector2(210, 42)
+	shop_reroll_button.custom_minimum_size = Vector2(180, 38)
 	shop_reroll_button.pressed.connect(_reroll_shop)
 	footer.add_child(shop_reroll_button)
 	var continue_button := Button.new()
 	continue_button.text = "НАЧАТЬ ВОЛНУ"
-	continue_button.custom_minimum_size = Vector2(300, 42)
+	continue_button.custom_minimum_size = Vector2(280, 38)
 	continue_button.pressed.connect(_close_shop)
 	footer.add_child(continue_button)
 	_refresh_shop_ui()
@@ -1157,14 +1248,14 @@ func _refresh_shop_ui() -> void:
 	if not is_instance_valid(shop_panel):
 		return
 	var category_titles := {
-		"weapon":"ОРУЖИЕ",
+		"weapon":"ОРУЖ.",
 		"upgrade":"СТАТЫ",
-		"artifact_passive":"ПАССИВНЫЕ",
-		"artifact_active":"АКТИВНЫЕ",
-		"artifact_unique":"УНИКАЛЬНЫЕ"
+		"artifact_passive":"ПАСС.",
+		"artifact_active":"АКТИВ.",
+		"artifact_unique":"УНИК."
 	}
 	var stack := shop_panel.get_child(0) as VBoxContainer
-	shop_summary_label.text = "МАТЕРИАЛЫ: %d   •   ВКЛАДКА: %s" % [materials, str(category_titles.get(shop_category, shop_category))]
+	shop_summary_label.text = "LVL %d · XP %d/%d   •   МАТЕРИАЛЫ %d" % [level, xp, xp_to_next, materials]
 	for category in shop_tab_buttons.keys():
 		var tab_button := shop_tab_buttons[category] as Button
 		if is_instance_valid(tab_button):
@@ -1183,7 +1274,7 @@ func _refresh_shop_ui() -> void:
 		var button := Button.new()
 		var bought := bool(offer.get("bought", false))
 		button.text = ""
-		button.custom_minimum_size = Vector2(510, 76)
+		button.custom_minimum_size = Vector2(470, 64)
 		button.disabled = bought or materials < int(offer["cost"])
 		var rarity_color := Color("#d4b16d")
 		match str(offer["rarity"]):
@@ -1203,7 +1294,7 @@ func _refresh_shop_ui() -> void:
 		button.add_child(row)
 		var icon := ItemIconScript.new()
 		icon.item_id = str(offer["id"])
-		icon.icon_size = 54.0
+		icon.icon_size = 44.0
 		row.add_child(icon)
 		var details := VBoxContainer.new()
 		details.size_flags_horizontal = Control.SIZE_EXPAND_FILL
@@ -1249,7 +1340,7 @@ func _apply_shop_upgrade(upgrade_id: String) -> void:
 	if upgrade_id.begins_with("weapon_"):
 		var weapon_id := upgrade_id.trim_prefix("weapon_")
 		if player.add_weapon(weapon_id):
-			inventory[upgrade_id] = 1
+			inventory[upgrade_id] = int(inventory.get(upgrade_id, 0)) + 1
 			_refresh_player_equipment()
 		return
 	var artifact := _get_item_definition(upgrade_id)
@@ -1436,7 +1527,7 @@ func _show_main_menu() -> void:
 	var separator := HSeparator.new()
 	stack.add_child(separator)
 	var description := Label.new()
-	description.text = "Четыре автомата оружия работают одновременно.\nВыбирай бойца и арену. Каждая пятая волна — босс."
+	description.text = "Начни с пистолета, собирай арсенал и объединяй одинаковое оружие.\nВыбирай бойца и арену. Каждая пятая волна — босс."
 	description.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	description.add_theme_font_size_override("font_size", 14)
 	description.add_theme_color_override("font_color", Color("#d4d0bf"))
@@ -1580,7 +1671,7 @@ func _show_level_up() -> void:
 	title.add_theme_color_override("font_color", Color("#e8fff9"))
 	stack.add_child(title)
 	var hint := Label.new()
-	hint.text = "Пауза. Выбери один бонус."
+	hint.text = "БЕСПЛАТНОЕ УЛУЧШЕНИЕ ЗА ОПЫТ  •  МАГАЗИН РАБОТАЕТ ОТДЕЛЬНО"
 	hint.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	hint.add_theme_font_size_override("font_size", 11)
 	stack.add_child(hint)
@@ -1770,10 +1861,11 @@ func _update_hud(_force: bool = true) -> void:
 		_hud_last_xp_text = xp_text
 		xp_label.text = xp_text
 	var ammo_summary := ""
-	var short_weapon_names := {"sidearm":"Пист", "shotgun":"Дроб", "railgun":"Рельс", "orbital":"Эхо", "flamethrower":"Огонь", "tesla_coil":"Тесла", "grenade_launcher":"Гран", "artillery":"Арт", "boomerang":"Лезв"}
+	var short_weapon_names := {"sidearm":"Пист", "shotgun":"Дроб", "railgun":"Рельс", "orbital":"Эхо", "flamethrower":"Огонь", "tesla_coil":"Тесла", "grenade_launcher":"Гран", "artillery":"Арт", "boomerang":"Лезв", "scrap_blade":"Клин"}
 	for weapon in player.weapon_nodes:
 		var reload_mark := "↻" if float(weapon.reload_remaining) > 0.0 else ""
-		var ammo_text := "%s %d/%d%s" % [str(short_weapon_names.get(str(weapon.weapon_id), weapon.weapon_id)), int(weapon.ammo), int(weapon.ammo_capacity), reload_mark]
+		var ammo_value := "∞" if bool(weapon.get("is_melee")) else "%d/%d" % [int(weapon.ammo), int(weapon.ammo_capacity)]
+		var ammo_text := "%s T%d %s%s" % [str(short_weapon_names.get(str(weapon.weapon_id), weapon.weapon_id)), int(weapon.weapon_tier), ammo_value, reload_mark]
 		ammo_summary += ("  ·  " if not ammo_summary.is_empty() else "") + ammo_text
 	var weapon_text := "АРСЕНАЛ: %d  •  УРОН %.1f  •  БОТ %s [F6]\nБОЕЗАПАС: %s" % [player.weapon_nodes.size(), damage, "ON" if bot_enabled else "OFF", ammo_summary]
 	if weapon_text != _hud_last_weapon_text:
@@ -1853,7 +1945,7 @@ func _bot_update(delta: float) -> void:
 		direction = Vector2(cos(elapsed * 0.55), sin(elapsed * 0.55))
 	player.bot_enabled = true
 	player.bot_direction = direction.normalized()
-	# The full arsenal is always active; the bot only controls movement.
+	# Every owned weapon fires automatically; the bot only controls movement.
 
 
 func _mark_test_start(event_name: String) -> void:
@@ -1987,7 +2079,7 @@ func _write_bot_report(final_report: bool) -> void:
 		"wave_kills": maxi(0, kills - wave_start_kills),
 		"wave_damage_taken": snappedf(wave_damage_taken, 0.1),
 		"adaptive_target": snappedf(adaptive_target, 0.01),
-		"weapon_loadout": player.weapon_nodes.map(func(weapon: Node2D) -> String: return str(weapon.weapon_id)),
+		"weapon_loadout": player.weapon_nodes.map(func(weapon: Node2D) -> Dictionary: return {"id": str(weapon.weapon_id), "tier": int(weapon.weapon_tier)}),
 		"shop_active": shop_active,
 		"result": "defeat" if game_over else ("test_complete" if final_report and test_enabled else "running")
 	}
@@ -2044,13 +2136,7 @@ func _select_shop_category(category: String) -> void:
 
 func _can_purchase_shop_item(item_id: String) -> bool:
 	if item_id.begins_with("weapon_"):
-		if int(inventory.get(item_id, 0)) > 0:
-			return false
-		var weapon_id := item_id.trim_prefix("weapon_")
-		for weapon in player.weapon_nodes:
-			if is_instance_valid(weapon) and str(weapon.weapon_id) == weapon_id:
-				return false
-		return true
+		return int(inventory.get(item_id, 0)) < 8
 	var artifact := _get_item_definition(item_id)
 	if not artifact.is_empty():
 		return int(inventory.get(item_id, 0)) < int(artifact.get("max_stack", 1))
@@ -2126,8 +2212,9 @@ func _get_item_definition(item_id: String) -> Dictionary:
 
 func _get_any_item_definition(item_id: String) -> Dictionary:
 	if item_id.begins_with("weapon_"):
-		var weapon_titles := {"weapon_sidearm":"Пистолет", "weapon_shotgun":"Дробовик", "weapon_railgun":"Рельсотрон", "weapon_orbital":"Эхо-излучатель"}
-		return {"id": item_id, "title": str(weapon_titles.get(item_id, "Оружие")), "description": "Автоматическое оружие арсенала", "rarity": "Обычное", "category": "weapon", "cost": 10}
+		var weapon_titles := {"weapon_sidearm":"Пистолет", "weapon_shotgun":"Дробовик", "weapon_railgun":"Рельсотрон", "weapon_orbital":"Эхо-излучатель", "weapon_flamethrower":"Огнемёт", "weapon_tesla_coil":"Катушка Теслы", "weapon_grenade_launcher":"Гранатомёт", "weapon_artillery":"Полевая артиллерия", "weapon_boomerang":"Возвращатель", "weapon_scrap_blade":"Самодельный клинок"}
+		var weapon_description := "Ближний бой без боеприпасов" if item_id == "weapon_scrap_blade" else "Автоматическое оружие арсенала"
+		return {"id": item_id, "title": str(weapon_titles.get(item_id, "Оружие")), "description": weapon_description, "rarity": "Обычное", "category": "weapon", "cost": 10}
 	var definition := _get_item_definition(item_id)
 	if not definition.is_empty():
 		definition["category"] = str(definition.get("artifact_type", "passive"))
@@ -2233,10 +2320,12 @@ func _build_shop_pool(category: String = "all") -> Array[Dictionary]:
 			{"id":"weapon_tesla_coil","title":"Катушка Теслы","description":"Электрический разряд перескакивает на соседей","rarity":"Эпическое","cost":21},
 			{"id":"weapon_grenade_launcher","title":"Гранатомёт","description":"Медленные гранаты взрываются по площади","rarity":"Редкое","cost":19},
 			{"id":"weapon_artillery","title":"Полевая артиллерия","description":"Редкие тяжёлые снаряды с большим радиусом взрыва","rarity":"Легендарное","cost":27},
-			{"id":"weapon_boomerang","title":"Возвращатель","description":"Два лезвия пролетают сквозь врагов и возвращаются","rarity":"Эпическое","cost":22}
+			{"id":"weapon_boomerang","title":"Возвращатель","description":"Два лезвия пролетают сквозь врагов и возвращаются","rarity":"Эпическое","cost":22},
+			{"id":"weapon_scrap_blade","title":"Самодельный клинок","description":"Ближний бой: широкий быстрый взмах по нескольким врагам","rarity":"Обычное","cost":12}
 		]
 		for weapon_offer in weapon_stock:
-			if int(inventory.get(str(weapon_offer.id), 0)) <= 0:
+			# Duplicate weapons are intentional: collecting copies enables tier fusion.
+			if int(inventory.get(str(weapon_offer.id), 0)) < 8:
 				pool.append(weapon_offer.duplicate(true))
 	if include_upgrades:
 		for upgrade in UPGRADES:
@@ -2574,7 +2663,7 @@ func _save_run_checkpoint() -> void:
 		"wave_damage_taken": wave_damage_taken,
 		"selected_active_artifact": selected_active_artifact_id,
 		"active_artifact_cooldowns": active_artifact_cooldowns.duplicate(true),
-		"weapon_loadout": player.weapon_nodes.map(func(weapon: Node2D) -> String: return str(weapon.weapon_id)),
+		"weapon_loadout": player.weapon_nodes.map(func(weapon: Node2D) -> Dictionary: return {"id": str(weapon.weapon_id), "tier": int(weapon.weapon_tier)}),
 		"weapon_ammo": _get_weapon_ammo_state()
 	}
 	var config := ConfigFile.new()
@@ -2627,14 +2716,22 @@ func _continue_saved_run() -> void:
 	bot_damage_taken = float(state.get("bot_damage_taken", 0.0))
 	bot_last_hp = player_hp
 	inventory = state.get("inventory", {}).duplicate(true)
-	var saved_loadout: Array = state.get("weapon_loadout", ["sidearm", "shotgun", "railgun", "orbital"])
+	var saved_loadout: Array = state.get("weapon_loadout", [{"id":"sidearm", "tier":1}])
 	for weapon in player.weapon_nodes.duplicate():
-		if not saved_loadout.has(str(weapon.weapon_id)):
-			player.weapon_nodes.erase(weapon)
-			weapon.queue_free()
-	for weapon_id in saved_loadout:
-		player.add_weapon(str(weapon_id))
-		inventory["weapon_" + str(weapon_id)] = 1
+		player.weapon_nodes.erase(weapon)
+		weapon.queue_free()
+	for item_id in inventory.keys():
+		if str(item_id).begins_with("weapon_"):
+			inventory.erase(item_id)
+	for weapon_entry in saved_loadout:
+		var weapon_id := str(weapon_entry.get("id", "sidearm")) if weapon_entry is Dictionary else str(weapon_entry)
+		if player.add_weapon(weapon_id):
+			var restored_weapon: Node2D = player.weapon_nodes.back()
+			var saved_tier := int(weapon_entry.get("tier", 1)) if weapon_entry is Dictionary else 1
+			if saved_tier > 1:
+				restored_weapon.set_tier(saved_tier)
+		inventory["weapon_" + weapon_id] = int(inventory.get("weapon_" + weapon_id, 0)) + 1
+	player._rearrange_weapons()
 	var saved_ammo: Dictionary = state.get("weapon_ammo", {})
 	for weapon in player.weapon_nodes:
 		var ammo_state: Dictionary = saved_ammo.get(str(weapon.weapon_id), {})

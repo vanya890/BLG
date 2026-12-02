@@ -21,6 +21,8 @@ var ammo := 12
 var reload_duration := 1.0
 var reload_remaining := 0.0
 var reload_shell_by_shell := false
+var weapon_tier := 1
+var is_melee := false
 
 
 func configure(id: String, title: String, shot_kind: String, interval: float, power: float, speed: float, tint: Color) -> void:
@@ -32,6 +34,8 @@ func configure(id: String, title: String, shot_kind: String, interval: float, po
 	damage_scale = power
 	projectile_speed = speed
 	weapon_color = tint
+	is_melee = shot_kind == "melee"
+	weapon_tier = 1
 	match weapon_id:
 		"shotgun":
 			barrel_length = 29.0
@@ -74,6 +78,11 @@ func configure(id: String, title: String, shot_kind: String, interval: float, po
 			ammo_type = "returning blades"
 			ammo_capacity = 2
 			reload_duration = 1.2
+		"scrap_blade":
+			barrel_length = 23.0
+			ammo_type = ""
+			ammo_capacity = 0
+			reload_duration = 0.0
 		_:
 			ammo_type = "light rounds"
 			ammo_capacity = 12
@@ -108,12 +117,13 @@ func tick(delta: float) -> bool:
 			else:
 				ammo = ammo_capacity
 		return false
-	if ammo <= 0:
+	if not is_melee and ammo <= 0:
 		reload_remaining = 0.42 if reload_shell_by_shell else reload_duration
 		return false
 	if cooldown > 0.0 or not is_instance_valid(target):
 		return false
-	ammo -= 1
+	if not is_melee:
+		ammo -= 1
 	cooldown = fire_interval
 	muzzle_flash = 0.09
 	recoil_offset = 7.0 if weapon_id == "railgun" else (5.0 if weapon_id == "shotgun" else 3.0)
@@ -192,7 +202,20 @@ func refill_ammo() -> void:
 	reload_remaining = 0.0
 
 
+func set_tier(value: int) -> void:
+	weapon_tier = clampi(value, 1, 5)
+	damage_scale *= pow(1.55, float(weapon_tier - 1))
+	base_fire_interval *= pow(0.94, float(weapon_tier - 1))
+	fire_interval = base_fire_interval
+	ammo_capacity = 0 if is_melee else mini(24, ammo_capacity + (weapon_tier - 1) * 2)
+	if not is_melee:
+		ammo = ammo_capacity
+	queue_redraw()
+
+
 func get_ammo_status() -> String:
+	if is_melee:
+		return "∞"
 	if reload_remaining > 0.0:
 		return "перезарядка %.1fс" % reload_remaining
 	return "%d/%d %s" % [ammo, ammo_capacity, ammo_type]
@@ -208,6 +231,10 @@ func _draw() -> void:
 	draw_colored_polygon(PackedVector2Array([Vector2(-8,-4),Vector2(5,-5),Vector2(9,-2),Vector2(9,2),Vector2(3,4),Vector2(-8,3)]), weapon_color)
 	draw_colored_polygon(PackedVector2Array([Vector2(2,3),Vector2(8,3),Vector2(5,15),Vector2(-1,14)]), Color("#48514e"))
 	match weapon_id:
+		"scrap_blade":
+			draw_colored_polygon(PackedVector2Array([Vector2(1,-5),Vector2(20,-3),Vector2(30,0),Vector2(20,3),Vector2(1,5)]), Color("#d7e1d5"))
+			draw_line(Vector2(4,0),Vector2(28,0),Color("#fff0bf"),1.5)
+			draw_rect(Rect2(Vector2(-4,-7),Vector2(9,14)),Color("#7d6047"))
 		"shotgun":
 			draw_rect(Rect2(Vector2(5,-5),Vector2(25,10)), Color("#596c69"))
 			draw_rect(Rect2(Vector2(23,-3),Vector2(12,6)), weapon_color.lightened(0.2))
@@ -241,5 +268,8 @@ func _draw() -> void:
 			draw_rect(Rect2(Vector2(6,-3),Vector2(19,6)), Color("#586a67"))
 			draw_rect(Rect2(Vector2(19,-2),Vector2(8,4)), weapon_color)
 	if muzzle_flash > 0.0:
-		draw_colored_polygon(PackedVector2Array([Vector2(barrel_length,0),Vector2(barrel_length+8,-5),Vector2(barrel_length+15,0),Vector2(barrel_length+8,5)]), Color("#ffe39a"))
+		if is_melee:
+			draw_arc(Vector2(17,0), 54.0, -0.95, 0.95, 20, Color("#fff0bf", clampf(muzzle_flash / 0.16, 0.0, 1.0)), 5.0)
+		else:
+			draw_colored_polygon(PackedVector2Array([Vector2(barrel_length,0),Vector2(barrel_length+8,-5),Vector2(barrel_length+15,0),Vector2(barrel_length+8,5)]), Color("#ffe39a"))
 	draw_set_transform(Vector2.ZERO, 0.0, Vector2.ONE)

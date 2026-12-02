@@ -241,3 +241,14 @@
 - Group steering telemetry at wave 18: approximately 0.06 ms average per update over the latest 5-second sample. Headless CPU timing only; not a browser FPS claim.
 - GUI visual QA at phone/tablet/desktop resolutions remains pending; headless tests validate responsive layout math and preset serialization, not final rendered appearance.
 - Final 180-second heuristic bot smoke, seed 42155: PASS, wave 6, 167 kills, 1 boss defeated, HP 100/100, level 7. Group steering at wave 6 measured 0.05 ms average / 0.13 ms maximum per update over the 5-second sample (headless timing only).
+
+
+## Этап 2026-12-02 — адаптивный UI, развитие арсенала и плотность боя
+- Новый забег начинается с одного пистолета; все остальные семейства, включая ближний бой, приобретаются в магазине. Повторные экземпляры одного оружия разрешены.
+- В инвентаре доступно слияние двух экземпляров одного типа и одинакового тира в один экземпляр следующего тира (максимум T5). Тиры сохраняются в контрольной точке.
+- Добавлен ближний бой: самодельный клинок наносит урон нескольким врагам в направленной дуге, не использует боеприпасы.
+- Плотность врагов увеличена примерно в 2,2 раза, spawn cadence ускорен; рои усиливают плотность, быстрые враги получили телеграфируемый рывок.
+- HUD и магазин уплотнены; предусмотрены компактные ветки для portrait, короткого landscape и desktop viewport. В магазине показан независимый прогресс XP, обычный level-up остаётся бесплатным выбором, а покупки статов идут за материалы.
+- Headless editor scan PASS; combat tests 45/45, shop/inventory/responsive/XP progression tests 63/63, Design Studio tests PASS. Локальный Web export заблокирован отсутствующими export templates; CI workflow устанавливает их самостоятельно. 180-секундный bot smoke seed 42081: wave 6, 278 kills, 1 boss defeated, level 8, HP 160.
+- Ручная GUI-проверка в реальном браузере остаётся незавершённой; изменения локальные и не опубликованы.
+- Подробный отчёт: `reports/UI_EQUIPMENT_COMBAT_PASS_2026-12-02.md`.

@@ -96,6 +96,9 @@ func _physics_process(delta: float) -> void:
 	if enemy_kind == "boss" and attack_clock >= 4.2:
 		attack_clock = 0.0
 		charge_time = 0.7
+	elif enemy_kind == "runner" and attack_clock >= 2.8:
+		attack_clock = 0.0
+		charge_time = 0.32
 	elif enemy_kind == "summoner" and attack_clock >= 5.8:
 		attack_clock = 0.0
 		summon_requested.emit(global_position, 2)
@@ -206,6 +209,8 @@ func _draw() -> void:
 	draw_circle(Vector2(-radius*0.28,-radius*0.08+bob), maxf(1.7,radius*0.12), eye_color)
 	draw_circle(Vector2(radius*0.28,-radius*0.08+bob), maxf(1.7,radius*0.12), eye_color)
 	draw_line(Vector2(-radius*0.22,radius*0.28+bob), Vector2(radius*0.22,radius*0.28+bob), Color("#744d50"), 1.5)
+	if enemy_kind == "runner" and charge_time > 0.0:
+		draw_arc(Vector2.ZERO, radius + 7.0, 0.0, TAU, 24, Color("#ffb56f", 0.9), 2.2)
 	if enemy_kind == "boss":
 		var ring_color := Color("#f2c56f") if charge_time > 0.0 else Color("#d9a0a1")
 		draw_arc(Vector2.ZERO, radius + 8.0, 0.0, TAU, 64, ring_color, 2.5)
