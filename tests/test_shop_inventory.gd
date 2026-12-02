@@ -171,6 +171,31 @@ func _run() -> void:
 	game._update_adaptive_difficulty()
 	_check(game.adaptive_target < strong_target and game.adaptive_difficulty < strong_difficulty, "weak wave lowers adaptive threat")
 
+	# Long-run scaling: stacked healing has diminishing returns, while enemy pressure
+	# continues to increase after the early/mid-game.
+	game.max_hp = 200.0
+	game.regen = 200.0
+	var regen_at_200 := game._get_effective_regen()
+	game.regen = 400.0
+	var regen_at_400 := game._get_effective_regen()
+	_check(regen_at_400 > regen_at_200, "additional regeneration remains useful")
+	_check(regen_at_400 < regen_at_200 * 1.5, "stacked regeneration has strong diminishing returns")
+	game.player_hp = 100.0
+	game.kill_heal_budget = game.max_hp * 0.015
+	game._apply_kill_heal(20.0)
+	game._apply_kill_heal(20.0)
+	_check(is_equal_approx(game.player_hp, 103.0), "lifesteal and kill-trigger healing share a per-kill budget")
+	_check(is_zero_approx(game.kill_heal_budget), "per-kill healing budget cannot be reused")
+	game.adaptive_difficulty = 1.0
+	game.wave = 20
+	var enemy_health_wave_20 := game._get_enemy_health_scale()
+	var contact_damage_wave_20 := game._get_enemy_contact_damage()
+	game.wave = 60
+	var enemy_health_wave_60 := game._get_enemy_health_scale()
+	var contact_damage_wave_60 := game._get_enemy_contact_damage()
+	_check(enemy_health_wave_60 > enemy_health_wave_20 * 1.5, "late-wave enemy health scales beyond linear progression")
+	_check(contact_damage_wave_60 > contact_damage_wave_20, "late-wave contact damage increases")
+
 	# Do not call _close_shop(): it starts a real wave and writes the player's save.
 	game.shop_active = false
 	if is_instance_valid(game.shop_panel):

@@ -62,6 +62,7 @@ var armor := 0.0
 var dodge_chance := 0.0
 var harvest_multiplier := 1.0
 var lifesteal := 0.0
+var kill_heal_budget := 0.0
 var regen := 0.0
 var crit_chance := 0.05
 var multishot := 1
@@ -248,7 +249,7 @@ func _process(delta: float) -> void:
 	if bot_enabled:
 		_bot_update(delta)
 	if regen > 0.0:
-		player_hp = minf(max_hp, player_hp + regen * delta)
+		player_hp = minf(max_hp, player_hp + _get_effective_regen() * delta)
 	_update_character_ability(delta)
 	periodic_item_clock += delta
 	_trigger_items("periodic", {"delta": delta})
@@ -610,7 +611,7 @@ func _spawn_enemy() -> void:
 		kind = "runner"
 	elif wave >= 3 and randf() < 0.25:
 		kind = ["zombie_girl", "nurse", "idol_zombie"].pick_random()
-	var health_scale := (1.0 + wave * 0.17) * adaptive_difficulty
+	var health_scale := _get_enemy_health_scale()
 	var speed_scale := (1.0 + wave * 0.025) * lerpf(0.92, 1.10, clampf((adaptive_difficulty - 0.8) / 0.8, 0.0, 1.0))
 	var hp := 3.0 * health_scale
 	var speed := 68.0 * speed_scale
@@ -698,6 +699,8 @@ func _spawn_projectile(direction: Vector2, kind: String = "bullet", shot_damage:
 
 func _on_enemy_died(world_position: Vector2, xp_value: int) -> void:
 	kills += 1
+	var previous_kill_heal_budget := kill_heal_budget
+	kill_heal_budget = max_hp * 0.015
 	var material_reward := 1
 	if xp_value >= 8:
 		bosses_killed += 1
@@ -708,7 +711,8 @@ func _on_enemy_died(world_position: Vector2, xp_value: int) -> void:
 	item_kills_this_wave += 1
 	_trigger_items("on_kill", {"position": world_position})
 	if lifesteal > 0.0:
-		player_hp = minf(max_hp, player_hp + lifesteal)
+		_apply_kill_heal(lifesteal)
+	kill_heal_budget = previous_kill_heal_budget
 	var orb := OrbScript.new()
 	orbs.add_child(orb)
 	orb.global_position = world_position
@@ -729,7 +733,7 @@ func _update_contact_damage(delta: float) -> void:
 				_trigger_items("on_dodge", {"position": enemy.global_position})
 				contact_timer = 0.25
 				return
-			var hit := 8.0 * adaptive_difficulty * (1.0 - armor)
+			var hit := _get_enemy_contact_damage() * (1.0 - armor)
 			if guardian_shield > 0.0:
 				hit *= 0.25
 			if enemy.get("enemy_kind") == "boss":
@@ -806,6 +810,29 @@ func _on_world_event_resolved(kind: String, _position: Vector2) -> void:
 		"rescue":
 			player_hp = minf(max_hp, player_hp + max_hp * 0.28)
 	_update_hud()
+
+
+func _get_effective_regen() -> float:
+	# Diminishing returns keep stacked healing useful without making contact damage irrelevant.
+	var soft_cap := maxf(2.0, max_hp * 0.045)
+	return regen / (1.0 + regen / soft_cap)
+
+
+func _apply_kill_heal(amount: float) -> void:
+	var restored := minf(maxf(0.0, amount), kill_heal_budget)
+	kill_heal_budget = maxf(0.0, kill_heal_budget - restored)
+	player_hp = minf(max_hp, player_hp + restored)
+
+
+func _get_enemy_health_scale() -> float:
+	var late_wave_pressure := pow(1.0 + maxf(0.0, float(wave - 20)) * 0.018, 1.35)
+	return (1.0 + wave * 0.17) * clampf(adaptive_difficulty, 0.78, 1.65) * late_wave_pressure
+
+
+func _get_enemy_contact_damage() -> float:
+	# Contact pressure continues to rise in long runs, but remains deterministic and readable.
+	var late_wave_pressure := 1.0 + minf(float(wave), 80.0) * 0.035
+	return 8.0 * clampf(adaptive_difficulty, 0.78, 1.65) * late_wave_pressure
 
 
 func _update_adaptive_difficulty() -> void:
@@ -1645,6 +1672,9 @@ func _write_bot_report(final_report: bool) -> void:
 		"hp": snappedf(player_hp, 0.1),
 		"max_hp": max_hp,
 		"damage_taken": snappedf(bot_damage_taken, 0.1),
+		"effective_regen": snappedf(_get_effective_regen(), 0.1),
+		"enemy_health_scale": snappedf(_get_enemy_health_scale(), 0.01),
+		"enemy_contact_damage": snappedf(_get_enemy_contact_damage(), 0.1),
 		"enemies_alive": enemies.get_child_count(),
 		"projectiles_alive": projectiles.get_child_count(),
 		"xp_orbs_alive": orbs.get_child_count(),
@@ -2018,7 +2048,7 @@ func _trigger_items(event_name: String, context: Dictionary) -> void:
 					if item_kills_this_wave > 0 and item_kills_this_wave % interval == 0:
 						_damage_enemies_in_radius(context.get("position", player.global_position), float(effect.get("radius", 100.0)), float(effect.get("damage", 1.0)) * stacks)
 				"heal":
-					player_hp = minf(max_hp, player_hp + float(effect.get("value", 0.0)) * stacks)
+					_apply_kill_heal(float(effect.get("value", 0.0)) * stacks)
 				"chain_lightning":
 					if bool(context.get("critical", false)):
 						_chain_lightning(context.get("position", player.global_position), float(effect.get("damage", 1.0)) * stacks, int(effect.get("jumps", 1)), float(effect.get("range", 150.0)))
