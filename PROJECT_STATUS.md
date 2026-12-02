@@ -148,3 +148,22 @@
 - Removed the HUD update-rate throttle. HUD strings and values are still checked each frame, but Control properties are assigned only when their displayed values actually change.
 - Validation after these changes: Godot 4.7.2 editor scan PASS; startup scenario PASS; 60-second bot survival PASS (wave 2, 30 kills, level 4, 120 HP). The 180-second survival scenario also passed: wave 6, 151 kills, 1 boss defeated, level 7, 92 HP, exit code 0.
 - No real browser FPS claim is made. Web runtime profiling remains necessary to quantify rendering performance on actual browsers and devices.
+
+
+## Gameplay expansion: auto arsenal, characters, arenas and events (2026-12-02)
+- Replaced selected weapon modes with four simultaneously active weapon nodes: sidearm, shotgun, railgun and echo emitter. Each has a distinct drawn weapon model, independent cooldown, muzzle position, projectile type, speed and damage multiplier.
+- Weapon aim tracks the nearest living enemy. Launch direction is calculated from each weapon's muzzle to its target; projectile visuals are oriented to the normalized direction vector.
+- Removed weapon switching from input and bot behavior. The legacy weapon_mode field remains only to load older save files.
+- Added three playable characters and menu selection: Mechanic (wave repair), Idol-infected (periodic damage/stun pulse), Guardian (armor and timed shield). Each has separate stats and visual treatment.
+- Added three arena themes plus random selection: scrapyard, infected city and laboratory. Themes have separate palettes and recognizable large landmarks.
+- Added zombie girl, nurse and infected idol enemy types with distinct stylized anime-inspired low-poly silhouettes, stats and collision radii.
+- Added timed proximity events: supply crate, echo shrine, meteor fragment and medical drone. Event objects animate, expire and apply rewards/effects on interaction.
+- Added CLI selectors for deterministic validation: --character=mechanic|idol|guardian and --map=random|scrapyard|city|laboratory.
+- Extended bot telemetry with character, map, active arsenal count, projectile types, event state and character ability state.
+- Detailed implementation report: reports/FEATURE_IMPLEMENTATION_2026-12-02.md.
+- Validation: editor scan PASS after type correction; startup PASS (20261202-134035-28f3454b); first-wave-to-shop PASS (20261202-134045-96ec9d81); 180-second survival PASS (20261202-134415-383ab4f4: wave 6, 142 kills, level 7, 92 HP, no stderr errors).
+- Validation: 180-second survival PASS for Mechanic + random/default scrapyard (20261202-134747-7a280234: 160 kills, 1 boss, 132 HP; 4/4 events resolved); Idol-infected + city (reports/feature_validation/idol_city_survival: 174 kills, 1 boss, 114 HP; 4/4 events resolved); Guardian + laboratory (reports/feature_validation/guardian_lab: 177 kills, 1 boss, 129 HP; 4/4 events resolved). All runs reached wave 6–7 and confirmed all four weapons/projectile types.
+- Spawn telemetry confirms the three added anime-inspired enemy variants appear in sustained runs. The bot now actively approaches nearby event objects, allowing automated verification of event completion.
+- Browser runtime visual QA is not yet confirmed; procedural character art still needs review in a real window/browser.
+
+- Final regression after correcting aim vector to originate at each weapon muzzle: editor scan PASS; startup PASS (20261202-135030-2590d652); first-wave-to-shop PASS (20261202-135040-9037569b); 180-second survival PASS (20261202-135051-bcc4bf36: wave 6, 166 kills, one boss, 100 HP, 3/3 spawned events resolved, no stderr errors).

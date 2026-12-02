@@ -8,6 +8,18 @@ var bot_direction := Vector2.ZERO
 var equipment: Dictionary = {}
 var _visible_equipment: Array[String] = []
 var _equipment_overflow := 0
+var character_id := "mechanic"
+var character_tint := Color("#d3a66c")
+var weapon_nodes: Array[Node2D] = []
+const WeaponScript = preload("res://scripts/weapon.gd")
+
+func set_character_visual(id: String) -> void:
+	character_id = id
+	match id:
+		"idol": character_tint = Color("#c985aa")
+		"guardian": character_tint = Color("#83aaa1")
+		_: character_tint = Color("#d3a66c")
+	queue_redraw()
 
 func set_equipment(value: Dictionary) -> void:
 	equipment = value.duplicate(true)
@@ -23,16 +35,34 @@ func set_equipment(value: Dictionary) -> void:
 	queue_redraw()
 
 func _ready() -> void:
+	add_to_group("player")
 	var hitbox := CollisionShape2D.new()
 	var circle := CircleShape2D.new()
 	circle.radius = 13.0
 	hitbox.shape = circle
 	add_child(hitbox)
+	_create_weapons()
 	queue_redraw()
 
 func _process(delta: float) -> void:
 	_pulse_time += delta
 	queue_redraw()
+
+func _create_weapons() -> void:
+	var configs := [
+		["sidearm", "Пистолет", "bullet", 0.72, 0.8, 680.0, Color("#d6b36f")],
+		["shotgun", "Дробовик", "pellet", 1.65, 1.8, 490.0, Color("#d88a68")],
+		["railgun", "Рельсотрон", "rail", 2.45, 3.2, 980.0, Color("#8bd5df")],
+		["orbital", "Эхо-излучатель", "orb", 1.95, 1.35, 560.0, Color("#ae9bd4")]
+	]
+	for index in range(configs.size()):
+		var config: Array = configs[index]
+		var weapon: Node2D = WeaponScript.new()
+		weapon.configure(config[0], config[1], config[2], config[3], config[4], config[5], config[6])
+		weapon.position = Vector2(20.0 if index % 2 == 0 else -20.0, -7.0 + float(index) * 11.0)
+		weapon.z_index = 4 + index
+		add_child(weapon)
+		weapon_nodes.append(weapon)
 
 func _physics_process(_delta: float) -> void:
 	var direction := bot_direction if bot_enabled else Vector2.ZERO
@@ -57,7 +87,7 @@ func _draw() -> void:
 	draw_line(Vector2(8, 15 + bob), Vector2(15, 15 + bob), Color("#e0b56d"), 2.0)
 	# Backpack, body armor and the little exposed belly plate.
 	draw_colored_polygon(PackedVector2Array([Vector2(-15, -7 + bob), Vector2(-22, -2 + bob), Vector2(-20, 12 + bob), Vector2(-11, 14 + bob), Vector2(-9, -5 + bob)]), Color("#b56f48"))
-	draw_colored_polygon(PackedVector2Array([Vector2(-13, -11 + bob), Vector2(11, -11 + bob), Vector2(16, 0 + bob), Vector2(11, 13 + bob), Vector2(-11, 13 + bob), Vector2(-16, 0 + bob)]), Color("#d3a66c"))
+	draw_colored_polygon(PackedVector2Array([Vector2(-13, -11 + bob), Vector2(11, -11 + bob), Vector2(16, 0 + bob), Vector2(11, 13 + bob), Vector2(-11, 13 + bob), Vector2(-16, 0 + bob)]), character_tint)
 	draw_colored_polygon(PackedVector2Array([Vector2(-10, -8 + bob), Vector2(9, -8 + bob), Vector2(12, 1 + bob), Vector2(7, 9 + bob), Vector2(-7, 9 + bob), Vector2(-12, 1 + bob)]), Color("#f0c98b"))
 	draw_colored_polygon(PackedVector2Array([Vector2(-10, -8 + bob), Vector2(0, -13 + bob), Vector2(10, -8 + bob), Vector2(5, -2 + bob), Vector2(-7, -2 + bob)]), Color("#fff0c8"))
 	draw_rect(Rect2(Vector2(-4, 1 + bob), Vector2(8, 6)), Color("#5d7970"))
@@ -73,7 +103,22 @@ func _draw() -> void:
 	draw_circle(Vector2(0, 4 + bob), 3.2, Color("#d77d55"))
 	draw_line(Vector2(0, 2 + bob), Vector2(0, 6 + bob), Color("#fff0c8"), 1.2)
 	_draw_equipment()
-	
+	_draw_character_variant(bob)
+
+func _draw_character_variant(bob: float) -> void:
+	if character_id == "idol":
+		draw_colored_polygon(PackedVector2Array([Vector2(-13,-10+bob),Vector2(12,-10+bob),Vector2(14,8+bob),Vector2(7,15+bob),Vector2(-9,14+bob),Vector2(-15,5+bob)]),Color("#a65d86"))
+		draw_colored_polygon(PackedVector2Array([Vector2(-9,-16+bob),Vector2(-7,-25+bob),Vector2(4,-27+bob),Vector2(13,-18+bob),Vector2(10,-6+bob),Vector2(0,-3+bob),Vector2(-10,-7+bob)]),Color("#e8c9c4"))
+		draw_colored_polygon(PackedVector2Array([Vector2(-12,-15+bob),Vector2(-8,-28+bob),Vector2(2,-31+bob),Vector2(13,-23+bob),Vector2(8,-18+bob),Vector2(0,-22+bob),Vector2(-7,-15+bob)]),Color("#c77ea8"))
+		draw_circle(Vector2(-4,-12+bob),1.6,Color("#6d3d61"))
+		draw_circle(Vector2(4,-12+bob),1.6,Color("#6d3d61"))
+		draw_colored_polygon(PackedVector2Array([Vector2(0,-2+bob),Vector2(4,3+bob),Vector2(0,7+bob),Vector2(-4,3+bob)]),Color("#f4d28d"))
+	elif character_id == "guardian":
+		draw_colored_polygon(PackedVector2Array([Vector2(-18,-12+bob),Vector2(-13,-25+bob),Vector2(0,-30+bob),Vector2(14,-23+bob),Vector2(19,-8+bob),Vector2(13,13+bob),Vector2(-13,13+bob)]),Color("#688c85"))
+		draw_colored_polygon(PackedVector2Array([Vector2(-12,-14+bob),Vector2(-8,-23+bob),Vector2(7,-23+bob),Vector2(13,-12+bob),Vector2(10,4+bob),Vector2(-10,4+bob)]),Color("#a9c5b5"))
+		draw_colored_polygon(PackedVector2Array([Vector2(-10,-8+bob),Vector2(10,-8+bob),Vector2(14,8+bob),Vector2(8,15+bob),Vector2(-8,15+bob),Vector2(-14,8+bob)]),Color("#52746e"))
+		draw_colored_polygon(PackedVector2Array([Vector2(-5,-17+bob),Vector2(5,-17+bob),Vector2(8,-12+bob),Vector2(-8,-12+bob)]),Color("#354c50"))
+
 func _draw_equipment() -> void:
 	var shown := _visible_equipment.size()
 	for index in range(shown):

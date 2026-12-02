@@ -14,6 +14,7 @@ var charge_time := 0.0
 var is_dead := false
 var hitbox: CollisionShape2D
 var wobble := 0.0
+var stun_time := 0.0
 
 func setup(p_target: Node2D, p_health: float, p_speed: float, p_kind: String = "grunt", p_wave: int = 1) -> void:
 	target = p_target
@@ -45,7 +46,8 @@ func _update_hitbox_size() -> void:
 	match enemy_kind:
 		"boss": circle.radius = 28.0
 		"tank": circle.radius = 19.0
-		"runner": circle.radius = 13.0
+		"runner", "idol_zombie": circle.radius = 13.0
+		"zombie_girl", "nurse": circle.radius = 16.0
 		_: circle.radius = 15.0
 
 func _process(delta: float) -> void:
@@ -54,6 +56,10 @@ func _process(delta: float) -> void:
 
 func _physics_process(delta: float) -> void:
 	attack_clock += delta
+	stun_time = maxf(0.0, stun_time - delta)
+	if stun_time > 0.0:
+		velocity = Vector2.ZERO
+		return
 	if enemy_kind == "boss" and attack_clock >= 4.2:
 		attack_clock = 0.0
 		charge_time = 0.7
@@ -71,6 +77,10 @@ func _physics_process(delta: float) -> void:
 	flash_time = maxf(0.0, flash_time - delta)
 	if flash_time != previous_flash_time:
 		queue_redraw()
+
+func apply_stun(duration: float) -> void:
+	stun_time = maxf(stun_time, duration)
+	velocity = Vector2.ZERO
 
 func take_damage(amount: float) -> void:
 	if is_dead:
@@ -137,3 +147,28 @@ func _draw() -> void:
 		var ring_color := Color("#f2c56f") if charge_time > 0.0 else Color("#d9a0a1")
 		draw_arc(Vector2.ZERO, radius + 8.0, 0.0, TAU, 64, ring_color, 2.5)
 		draw_rect(Rect2(Vector2(-radius,-radius-13), Vector2(radius*2.0*clampf(health/max_health,0.0,1.0),4)), Color("#f2c56f"))
+
+	if enemy_kind == "zombie_girl" or enemy_kind == "nurse" or enemy_kind == "idol_zombie":
+		# Anime-inspired undead silhouettes: hair, face, outfit and readable accessories.
+		var skin := Color("#d8c6b5") if enemy_kind != "idol_zombie" else Color("#e2b9c9")
+		var hair := Color("#51445e") if enemy_kind == "zombie_girl" else (Color("#d8d0b6") if enemy_kind == "nurse" else Color("#784e78"))
+		var outfit := Color("#6c747f") if enemy_kind == "zombie_girl" else (Color("#e6dfd0") if enemy_kind == "nurse" else Color("#a65d86"))
+		# Long hair and side locks form the silhouette.
+		draw_colored_polygon(PackedVector2Array([Vector2(-16,-9+bob),Vector2(-13,-22+bob),Vector2(-4,-27+bob),Vector2(9,-23+bob),Vector2(17,-12+bob),Vector2(13,13+bob),Vector2(8,19+bob),Vector2(4,4+bob),Vector2(-8,17+bob),Vector2(-12,3+bob)]), hair.darkened(0.18))
+		# Shoulders and layered skirt / coat.
+		draw_colored_polygon(PackedVector2Array([Vector2(-10,-5+bob),Vector2(10,-5+bob),Vector2(15,9+bob),Vector2(10,17+bob),Vector2(-12,17+bob),Vector2(-16,8+bob)]), outfit.darkened(0.22))
+		draw_colored_polygon(PackedVector2Array([Vector2(-8,-5+bob),Vector2(8,-5+bob),Vector2(10,8+bob),Vector2(5,14+bob),Vector2(-8,13+bob),Vector2(-11,7+bob)]), outfit)
+		# Face, large stylized eyes and undead marks.
+		draw_colored_polygon(PackedVector2Array([Vector2(-9,-17+bob),Vector2(-5,-24+bob),Vector2(5,-24+bob),Vector2(10,-17+bob),Vector2(8,-7+bob),Vector2(0,-3+bob),Vector2(-8,-7+bob)]), skin)
+		draw_circle(Vector2(-4,-13+bob),2.0,Color("#633c55"))
+		draw_circle(Vector2(4,-13+bob),2.0,Color("#633c55"))
+		draw_line(Vector2(-2,-6+bob),Vector2(3,-5+bob),Color("#8c5967"),1.2)
+		draw_colored_polygon(PackedVector2Array([Vector2(-15,-18+bob),Vector2(-12,-29+bob),Vector2(-4,-25+bob),Vector2(-8,-17+bob)]), hair)
+		draw_colored_polygon(PackedVector2Array([Vector2(9,-21+bob),Vector2(17,-27+bob),Vector2(15,-13+bob),Vector2(9,-10+bob)]), hair)
+		if enemy_kind == "nurse":
+			draw_colored_polygon(PackedVector2Array([Vector2(-7,-25+bob),Vector2(7,-25+bob),Vector2(9,-29+bob),Vector2(-8,-29+bob)]), Color("#f0e9dc"))
+			draw_rect(Rect2(Vector2(-1,-29+bob),Vector2(2,5)),Color("#c66e75"))
+		elif enemy_kind == "idol_zombie":
+			draw_colored_polygon(PackedVector2Array([Vector2(-12,-25+bob),Vector2(-5,-29+bob),Vector2(0,-25+bob),Vector2(7,-29+bob),Vector2(13,-23+bob),Vector2(6,-21+bob),Vector2(-7,-21+bob)]), Color("#e8a7c7"))
+		draw_line(Vector2(-8,5+bob),Vector2(8,5+bob),Color("#f0d9c6"),1.0)
+		draw_circle(Vector2(0,0+bob),1.2,Color("#d77d55"))

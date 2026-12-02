@@ -7,6 +7,9 @@ const OrbScript = preload("res://scripts/xp_orb.gd")
 const ItemCatalog = preload("res://scripts/item_catalog.gd")
 const ArenaScript = preload("res://scripts/arena.gd")
 const ItemIconScript = preload("res://scripts/item_icon.gd")
+const WeaponScript = preload("res://scripts/weapon.gd")
+const CharacterCatalog = preload("res://scripts/character_catalog.gd")
+const WorldEventScript = preload("res://scripts/world_event.gd")
 const RUN_SAVE_PATH := "user://last_run.cfg"
 const SETTINGS_PATH := "user://settings.cfg"
 
@@ -71,6 +74,18 @@ var bosses_killed := 0
 var level_up_active := false
 var game_over := false
 var boss_spawned_this_wave := false
+var selected_character := "mechanic"
+var selected_map := "random"
+var current_map := "scrapyard"
+var event_timer := 24.0
+var character_ability_timer := 12.0
+var guardian_shield := 0.0
+var world_events_spawned := 0
+var world_events_resolved := 0
+var world_event_counts: Dictionary = {}
+var enemy_spawn_counts: Dictionary = {}
+var active_event: Node2D
+# Legacy save compatibility; gameplay no longer exposes weapon selection.
 var weapon_mode := 0
 var volley_index := 0
 var wave_enemies_spawned := 0
@@ -155,8 +170,16 @@ func _ready() -> void:
 		bot_seed = randi()
 	bot_run_started_at = Time.get_datetime_string_from_system()
 	bot_enabled = OS.get_cmdline_user_args().has("--bot") or OS.get_environment("BOT_ENABLED") == "1"
+	for argument in OS.get_cmdline_user_args():
+		if argument.begins_with("--character="):
+			selected_character = argument.trim_prefix("--character=")
+		if argument.begins_with("--map="):
+			selected_map = argument.trim_prefix("--map=")
 	_load_settings()
 	_create_world()
+	_apply_character()
+	current_map = selected_map if selected_map != "random" else ["scrapyard", "city", "laboratory"].pick_random()
+	world.get_node("Arena").set_map_theme(current_map)
 	_create_hud()
 	if bot_enabled:
 		_start_wave()
@@ -205,6 +228,7 @@ func _process(delta: float) -> void:
 		_bot_update(delta)
 	if regen > 0.0:
 		player_hp = minf(max_hp, player_hp + regen * delta)
+	_update_character_ability(delta)
 	periodic_item_clock += delta
 	_trigger_items("periodic", {"delta": delta})
 	if not item_low_health_used and player_hp <= max_hp * 0.25:
@@ -214,11 +238,8 @@ func _process(delta: float) -> void:
 	if spawn_timer <= 0.0 and wave_enemies_spawned < wave_kill_target:
 		_spawn_enemy()
 		spawn_timer = maxf(0.28, 1.05 - wave * 0.035)
-	if attack_timer <= 0.0:
-		_fire_weapon()
-		attack_timer = attack_interval / maxf(0.25, 1.0 + artifact_attack_speed_multiplier)
-	if drone_level > 0 and int(elapsed * 2.0) % 2 == 0 and fposmod(elapsed, 0.5) < delta:
-		_fire_drone()
+	_update_arsenal(delta)
+	_update_world_events(delta)
 	_update_contact_damage(delta)
 	bot_damage_taken += maxf(0.0, bot_last_hp - player_hp)
 	bot_last_hp = player_hp
@@ -329,7 +350,7 @@ func _create_hud() -> void:
 	wave_banner.add_theme_color_override("font_color", Color("#f2c56f"))
 	ui_root.add_child(wave_banner)
 	var controls := Label.new()
-	controls.text = "WASD / стрелки — движение  •  Автоатака  •  Выбор оружия: 1 / 2 / 3"
+	controls.text = "WASD / стрелки — движение  •  Все 4 оружия стреляют автоматически  •  F6 — автопилот"
 	controls.position = Vector2(26, 270)
 	controls.add_theme_font_size_override("font_size", 11)
 	controls.add_theme_color_override("font_color", Color("#a7ada2"))
@@ -511,6 +532,8 @@ func _start_wave() -> void:
 	_save_run_checkpoint()
 	if wave % 5 == 0:
 		wave_banner.text += "  •  БОСС ПРИБЛИЖАЕТСЯ"
+	if selected_character == "mechanic" and wave > 1 and (wave - 1) % 5 == 0:
+		player_hp = minf(max_hp, player_hp + max_hp * 0.12)
 
 
 func _spawn_enemy() -> void:
@@ -524,6 +547,8 @@ func _spawn_enemy() -> void:
 		kind = "tank"
 	elif wave >= 2 and randf() < 0.32:
 		kind = "runner"
+	elif wave >= 3 and randf() < 0.25:
+		kind = ["zombie_girl", "nurse", "idol_zombie"].pick_random()
 	var health_scale := 1.0 + wave * 0.17
 	var speed_scale := 1.0 + wave * 0.025
 	var hp := 3.0 * health_scale
@@ -537,6 +562,16 @@ func _spawn_enemy() -> void:
 	elif kind == "boss":
 		hp *= 30.0
 		speed *= 0.62
+	elif kind == "zombie_girl":
+		hp *= 1.25
+		speed *= 0.9
+	elif kind == "nurse":
+		hp *= 1.6
+		speed *= 0.72
+	elif kind == "idol_zombie":
+		hp *= 0.85
+		speed *= 1.15
+	enemy_spawn_counts[kind] = int(enemy_spawn_counts.get(kind, 0)) + 1
 	var enemy := EnemyScript.new()
 	enemies.add_child(enemy)
 	enemy.global_position = spawn_position
@@ -547,71 +582,57 @@ func _spawn_enemy() -> void:
 		_check_test_end("boss_spawn")
 
 
-func _fire_weapon() -> void:
+func _get_nearest_enemy() -> Node2D:
 	var nearest: Node2D
-	var boss_target: Node2D
 	var nearest_distance := INF
 	for enemy in enemies.get_children():
+		if not is_instance_valid(enemy) or enemy.is_queued_for_deletion():
+			continue
 		var distance := player.global_position.distance_squared_to(enemy.global_position)
-		if enemy.get("enemy_kind") == "boss":
-			boss_target = enemy
 		if distance < nearest_distance:
 			nearest_distance = distance
 			nearest = enemy
-	if is_instance_valid(boss_target):
-		nearest = boss_target
+	return nearest
+
+
+func _update_arsenal(delta: float) -> void:
+	var nearest := _get_nearest_enemy()
 	if not is_instance_valid(nearest):
+		for weapon in player.weapon_nodes:
+			weapon.update_target(null)
 		return
-	var direction := player.global_position.direction_to(nearest.global_position)
-	var count := multishot
-	var spread := 0.12
-	if weapon_mode == 1:
-		count += 2
-		spread = 0.22
-	elif weapon_mode == 2:
-		count = maxi(1, count - 1)
-		spread = 0.0
-	for i in range(count):
-		var offset: float
-		if count % 2 == 0:
-			# Even volleys always retain one projectile on the exact aim line.
-			offset = (float(i) - float(count) * 0.5) * spread
-			if volley_index % 2 == 1:
-				offset = -offset
-		else:
-			offset = (float(i) - float(count - 1) * 0.5) * spread
-		_spawn_projectile(direction.rotated(offset), weapon_mode)
-	volley_index += 1
-	_trigger_items("on_volley", {"direction": direction, "mode": weapon_mode})
+	var base_damage := damage * (1.0 + artifact_damage_multiplier)
+	for weapon in player.weapon_nodes:
+		weapon.update_target(nearest)
+		weapon.fire_interval = maxf(0.16, weapon.base_fire_interval * (attack_interval / 0.7) / maxf(0.25, 1.0 + artifact_attack_speed_multiplier))
+		if weapon.tick(delta):
+			var muzzle_position: Vector2 = weapon.get_muzzle_position()
+			var direction: Vector2 = muzzle_position.direction_to(nearest.global_position)
+			var shot_count := multishot if weapon.weapon_id == "sidearm" else 1
+			for shot in range(shot_count):
+				var spread := (float(shot) - float(shot_count - 1) * 0.5) * 0.055
+				_spawn_projectile(direction.rotated(spread), weapon.projectile_kind, base_damage * weapon.damage_scale, muzzle_position, weapon.projectile_speed)
+			_trigger_items("on_volley", {"direction": direction, "weapon": weapon.weapon_id})
+	if drone_level > 0:
+		attack_timer -= delta
+		if attack_timer <= 0.0:
+			_spawn_projectile(player.global_position.direction_to(nearest.global_position), "bullet", base_damage * 0.45, player.global_position, 720.0)
+			attack_timer = maxf(0.2, 0.7 / float(drone_level))
 
 
-func _spawn_projectile(direction: Vector2, mode: int) -> void:
+func _spawn_projectile(direction: Vector2, kind: String = "bullet", shot_damage: float = -1.0, origin: Vector2 = Vector2.ZERO, shot_speed: float = -1.0) -> void:
 	var projectile := ProjectileScript.new()
+	projectile.set_projectile_kind(kind)
 	projectiles.add_child(projectile)
-	projectile.global_position = player.global_position
-	var shot_damage := damage * (1.0 + artifact_damage_multiplier)
-	if mode == 2:
-		shot_damage *= 2.4
+	projectile.global_position = origin if origin != Vector2.ZERO else player.global_position
+	var final_damage := shot_damage if shot_damage > 0.0 else damage * (1.0 + artifact_damage_multiplier)
 	var was_critical := randf() < minf(0.85, crit_chance + artifact_luck * 0.001)
 	if was_critical:
-		shot_damage *= 2.0
-	projectile.configure(direction, shot_damage, was_critical)
+		final_damage *= 2.0
+	projectile.configure(direction, final_damage, was_critical)
+	if shot_speed > 0.0:
+		projectile.speed = shot_speed
 	projectile.hit_enemy.connect(_on_projectile_hit)
-	if mode == 2:
-		projectile.speed = 430.0
-		projectile.scale = Vector2(1.7, 1.7)
-
-
-func _fire_drone() -> void:
-	var nearest: Node2D
-	var nearest_distance := INF
-	for enemy in enemies.get_children():
-		var distance := player.global_position.distance_squared_to(enemy.global_position)
-		if distance < nearest_distance:
-			nearest_distance = distance
-			nearest = enemy
-	if is_instance_valid(nearest):
-		_spawn_projectile(player.global_position.direction_to(nearest.global_position), 0)
 
 
 func _on_enemy_died(world_position: Vector2, xp_value: int) -> void:
@@ -648,6 +669,8 @@ func _update_contact_damage(delta: float) -> void:
 				contact_timer = 0.25
 				return
 			var hit := 8.0 * (1.0 - armor)
+			if guardian_shield > 0.0:
+				hit *= 0.25
 			if enemy.get("enemy_kind") == "boss":
 				hit *= 1.8
 			player_hp = maxf(0.0, player_hp - hit)
@@ -667,6 +690,61 @@ func _collect_xp() -> void:
 			if xp >= xp_to_next and not level_up_active:
 				_show_level_up()
 				return
+
+
+func _update_character_ability(delta: float) -> void:
+	if selected_character == "mechanic":
+		return
+	character_ability_timer -= delta
+	guardian_shield = maxf(0.0, guardian_shield - delta)
+	if character_ability_timer > 0.0:
+		return
+	match selected_character:
+		"idol":
+			for enemy in enemies.get_children():
+				if enemy.global_position.distance_squared_to(player.global_position) <= 190.0 * 190.0:
+					enemy.apply_stun(1.1)
+					enemy.take_damage(damage * 1.4)
+		"guardian":
+			guardian_shield = 4.0
+		"mechanic":
+			player_hp = minf(max_hp, player_hp + max_hp * 0.12)
+	character_ability_timer = 12.0 if selected_character == "idol" else 18.0
+
+
+func _update_world_events(delta: float) -> void:
+	event_timer -= delta
+	if event_timer > 0.0 or is_instance_valid(active_event):
+		return
+	var kinds := ["supply", "shrine", "meteor", "rescue"]
+	var event := WorldEventScript.new()
+	event.setup(kinds.pick_random())
+	var angle := randf() * TAU
+	world.add_child(event)
+	world_events_spawned += 1
+	event.global_position = player.global_position + Vector2.RIGHT.rotated(angle) * randf_range(170.0, 260.0)
+	event.resolved.connect(_on_world_event_resolved)
+	active_event = event
+	event_timer = randf_range(42.0, 58.0)
+
+
+func _on_world_event_resolved(kind: String, _position: Vector2) -> void:
+	world_events_resolved += 1
+	world_event_counts[kind] = int(world_event_counts.get(kind, 0)) + 1
+	match kind:
+		"supply":
+			materials += 8 + wave
+			player_hp = minf(max_hp, player_hp + 12.0)
+		"shrine":
+			artifact_damage_multiplier += 0.12
+			_trigger_items("on_event", {"kind": kind})
+		"meteor":
+			for enemy in enemies.get_children():
+				if enemy.global_position.distance_squared_to(player.global_position) < 260.0 * 260.0:
+					enemy.take_damage(damage * 5.0)
+		"rescue":
+			player_hp = minf(max_hp, player_hp + max_hp * 0.28)
+	_update_hud()
 
 
 func _check_wave_complete() -> void:
@@ -959,21 +1037,15 @@ func _unhandled_key_input(event: InputEvent) -> void:
 			_write_bot_report(false)
 			_update_hud()
 			return
-		if event.keycode == KEY_1:
-			weapon_mode = 0
-		elif event.keycode == KEY_2:
-			weapon_mode = 1
-		elif event.keycode == KEY_3:
-			weapon_mode = 2
-		_update_hud()
+	_update_hud()
 
 
 func _show_main_menu() -> void:
 	menu_active = true
 	get_tree().paused = true
 	main_menu_panel = PanelContainer.new()
-	main_menu_panel.position = get_viewport_rect().size * 0.5 - Vector2(260, 240)
-	main_menu_panel.custom_minimum_size = Vector2(520, 480)
+	main_menu_panel.position = get_viewport_rect().size * 0.5 - Vector2(260, 300)
+	main_menu_panel.custom_minimum_size = Vector2(520, 600)
 	main_menu_panel.add_theme_stylebox_override("panel", _panel_style(Color("#26363a"), Color("#d5a85e")))
 	ui_root.add_child(main_menu_panel)
 	var stack := VBoxContainer.new()
@@ -994,13 +1066,26 @@ func _show_main_menu() -> void:
 	var separator := HSeparator.new()
 	stack.add_child(separator)
 	var description := Label.new()
-	description.text = "Уничтожай орды, собирай опыт и материалы.\nПовышай уровень во время боя и покупай улучшения\nв мастерской между волнами. Каждая пятая волна — босс."
+	description.text = "Четыре автомата оружия работают одновременно.\nВыбирай бойца и арену. Каждая пятая волна — босс."
 	description.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	description.add_theme_font_size_override("font_size", 14)
 	description.add_theme_color_override("font_color", Color("#d4d0bf"))
 	stack.add_child(description)
+	var character_select := OptionButton.new()
+	character_select.add_item("Механик — универсал", 0)
+	character_select.add_item("Айдол-заражённая — скорость и импульс", 1)
+	character_select.add_item("Страж — броня и стойкость", 2)
+	character_select.item_selected.connect(_on_character_selected)
+	stack.add_child(character_select)
+	var map_select := OptionButton.new()
+	map_select.add_item("Случайная арена", 0)
+	map_select.add_item("Свалка", 1)
+	map_select.add_item("Заражённый город", 2)
+	map_select.add_item("Лаборатория", 3)
+	map_select.item_selected.connect(_on_map_selected)
+	stack.add_child(map_select)
 	var controls := Label.new()
-	controls.text = "WASD / стрелки — движение\n1 / 2 / 3 — режим оружия   •   F6 — автопилот\nESC — пауза"
+	controls.text = "WASD / стрелки — движение\nВсе оружия наводятся и стреляют автоматически\nF6 — автопилот  •  ESC — пауза"
 	controls.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	controls.add_theme_font_size_override("font_size", 12)
 	controls.add_theme_color_override("font_color", Color("#a7ada2"))
@@ -1024,8 +1109,35 @@ func _show_main_menu() -> void:
 	stack.add_child(settings_button)
 
 
+func _on_character_selected(index: int) -> void:
+	var ids := ["mechanic", "idol", "guardian"]
+	selected_character = ids[clampi(index, 0, ids.size() - 1)]
+
+
+func _on_map_selected(index: int) -> void:
+	var ids := ["random", "scrapyard", "city", "laboratory"]
+	selected_map = ids[clampi(index, 0, ids.size() - 1)]
+
+
+func _apply_character() -> void:
+	var character := CharacterCatalog.get_character(selected_character)
+	selected_character = str(character.id)
+	max_hp = float(character.hp)
+	player_hp = max_hp
+	player.move_speed = float(character.speed)
+	player_base_move_speed = player.move_speed
+	damage = float(character.damage)
+	armor = float(character.armor)
+	player.set_character_visual(selected_character)
+
+
 func _start_game_from_menu() -> void:
 	DirAccess.remove_absolute(ProjectSettings.globalize_path(RUN_SAVE_PATH))
+	_apply_character()
+	current_map = selected_map if selected_map != "random" else ["scrapyard", "city", "laboratory"].pick_random()
+	var arena := world.get_node_or_null("Arena")
+	if is_instance_valid(arena):
+		arena.set_map_theme(current_map)
 	if is_instance_valid(main_menu_panel):
 		main_menu_panel.queue_free()
 	menu_active = false
@@ -1283,8 +1395,7 @@ func _update_hud(_force: bool = true) -> void:
 	if xp_text != _hud_last_xp_text:
 		_hud_last_xp_text = xp_text
 		xp_label.text = xp_text
-	var modes := ["БАЛАНС", "РАССЕИВАНИЕ", "ТЯЖЁЛЫЙ"]
-	var weapon_text := "ОРУЖИЕ: %s  [1 / 2 / 3]  •  УРОН %.1f  •  БОТ %s [F6]" % [modes[weapon_mode], damage, "ON" if bot_enabled else "OFF"]
+	var weapon_text := "АРСЕНАЛ: 4 АВТООРУЖИЯ  •  УРОН %.1f  •  БОТ %s [F6]" % [damage, "ON" if bot_enabled else "OFF"]
 	if weapon_text != _hud_last_weapon_text:
 		_hud_last_weapon_text = weapon_text
 		weapon_label.text = weapon_text
@@ -1320,15 +1431,17 @@ func _bot_update(_delta: float) -> void:
 			loot_dist = offset.length()
 			loot = offset.normalized()
 	var direction := danger * 2.8 + orbit * 0.75
+	if is_instance_valid(active_event):
+		var event_offset: Vector2 = active_event.global_position - pos
+		if event_offset.length_squared() < 420.0 * 420.0 and danger.length() < 1.2:
+			direction += event_offset.normalized() * 1.5
 	if loot_dist < 330.0 and danger.length() < 0.65:
 		direction += loot * 1.25
 	if direction.length_squared() < 0.05:
 		direction = Vector2(cos(elapsed * 0.55), sin(elapsed * 0.55))
 	player.bot_enabled = true
 	player.bot_direction = direction.normalized()
-	weapon_mode = 1 if wave >= 3 else 0
-	if boss_alive or (wave >= 5 and nearest_dist > 220.0):
-		weapon_mode = 2
+	# The full arsenal is always active; the bot only controls movement.
 
 
 func _mark_test_start(event_name: String) -> void:
@@ -1428,7 +1541,17 @@ func _write_bot_report(final_report: bool) -> void:
 		"crit_chance": crit_chance,
 		"multishot": multishot,
 		"drone_level": drone_level,
-		"weapon_mode": weapon_mode,
+		"character": selected_character,
+		"map": current_map,
+		"weapons_active": player.weapon_nodes.size(),
+		"weapon_types": ["bullet", "pellet", "rail", "orb"],
+		"active_event": active_event.event_kind if is_instance_valid(active_event) else "",
+		"world_events_spawned": world_events_spawned,
+		"world_events_resolved": world_events_resolved,
+		"world_event_counts": world_event_counts.duplicate(true),
+		"enemy_spawn_counts": enemy_spawn_counts.duplicate(true),
+		"character_ability_timer": snappedf(character_ability_timer, 0.1),
+		"guardian_shield": snappedf(guardian_shield, 0.1),
 		"upgrades": bot_upgrade_history.duplicate(),
 		"inventory": inventory.duplicate(true),
 		"materials": materials,
@@ -1739,6 +1862,8 @@ func _save_run_checkpoint() -> void:
 		return
 	var state := {
 		"wave": wave,
+		"character": selected_character,
+		"map": current_map,
 		"elapsed": elapsed,
 		"player_hp": player_hp,
 		"max_hp": max_hp,
@@ -1790,6 +1915,10 @@ func _continue_saved_run() -> void:
 	var state: Dictionary = config.get_value("run", "state", {})
 	if state.is_empty():
 		return
+	selected_character = str(state.get("character", "mechanic"))
+	current_map = str(state.get("map", "scrapyard"))
+	player.set_character_visual(selected_character)
+	world.get_node("Arena").set_map_theme(current_map)
 	wave = int(state.get("wave", 1))
 	elapsed = float(state.get("elapsed", 0.0))
 	player_hp = float(state.get("player_hp", 100.0))
